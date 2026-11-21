@@ -10,18 +10,21 @@ Celery beat scheduler — with Postgres on RDS and Redis on ElastiCache.
 
 ---
 
-## Where production stands (16 Nov 2026)
+## Where production stands (21 Nov 2026)
 
 Read this first if you are coming back to the server rather than building it.
 
 | | |
 |---|---|
-| Deployed | `main` at `b0882ce`, on 16 Nov 2026 |
+| Deployed | `main` at `edeb0be`, on 21 Nov 2026 |
 | Database | Migrated to `061_auction_auto_checkout` |
 | Stripe | **Live** keys (`sk_live_`) |
 | Convelio | **Sandbox** key (`sk_test_`) while the team tests |
 | Convelio webhooks | Sandbox webhooks registered to `https://api.studio-3.co/api/webhooks/convelio` |
 | Quote validity | 6 hours (`SHIPPING_QUOTE_VALID_HOURS`), until Convelio confirms its own |
+| Apple Wallet | **On**. Pass Type ID `pass.co.studio-3.ticket`, certificate expires **21 Dec 2027** |
+| Google Wallet | **On**, issuer `3388000000023151690`. Publishing requested 21 Nov; until Google approves, only console users can save passes |
+| Push notifications | Firebase project **`studio-3-916e0`** (studio-3.co organisation). iPhone push uses APNs key `VHXGZST7G8` |
 
 **Live Stripe with sandbox Convelio means real money but no courier.** It is fine for team
 testing and not for real buyers:
@@ -36,7 +39,8 @@ testing and not for real buyers:
 - With Convelio on, listing a piece for sale requires its packed size, weight and the artist's
   pickup address.
 
-Before real buyers use the app, go through [Going live](#going-live).
+Before real buyers use the app, go through [Going live](#going-live). Wallets and push are
+in [step 13](#13-wallet-passes-and-push-notifications).
 
 ### Day-to-day deploys
 
@@ -406,6 +410,63 @@ Check: `curl -X POST https://api.studio-3.co/api/webhooks/convelio -d '{}'` shou
 429, including checkout quotes and bookings. The piece-page estimate saves each answer for a day
 per piece and ZIP to stay well under it. A 429 is logged as an error naming the monthly limit:
 `journalctl -u studio3-api | grep "monthly API call limit"`.
+
+---
+
+## 13. Wallet passes and push notifications
+
+Ticket buyers tap "Add to Apple Wallet" or "Add to Google Wallet" after booking; the pass's
+QR code is the same signed ticket code the door scanner checks, and passes update by themselves
+when an event is rescheduled or cancelled. Push notifications go through Firebase Cloud
+Messaging. All of it was set up on 21 Nov 2026 under the studio-3.co accounts.
+
+**Settings in `deploy/config.env`** (the secrets live in the password manager, never in chat):
+
+| Setting | What | Secret | Comes from |
+|---|---|---|---|
+| `APPLE_PASS_TYPE_ID` | `pass.co.studio-3.ticket` | No | developer.apple.com → Identifiers |
+| `APPLE_TEAM_ID` | `5XVXDNBNKN` | No | developer.apple.com → Membership details |
+| `APPLE_PASS_CERT_P12` | base64 of `pass.p12` (certificate + key), one line | **Yes** | Keychain export of the Pass Type ID certificate |
+| `APPLE_PASS_CERT_PASSWORD` | the `.p12` password, in single quotes | **Yes** | Chosen at export |
+| `APPLE_WWDR_CERT` | base64 of Apple's `AppleWWDRCAG4.cer` | No | apple.com/certificateauthority |
+| `GOOGLE_WALLET_ISSUER_ID` | `3388000000023151690` | No | pay.google.com/business/console → Google Wallet API |
+| `GOOGLE_WALLET_SERVICE_ACCOUNT_JSON` | key of `studio3-wallet@studio-3-916e0.iam.gserviceaccount.com`, one line, single quotes | **Yes** | Google Cloud → project Studio 3 → Service accounts |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | Firebase Admin key of project `studio-3-916e0`, one line, single quotes | **Yes** | Firebase → Project settings → Service accounts |
+
+A wallet whose settings are missing or wrong simply reports itself unavailable (the app hides
+its button); nothing else breaks. Check what the live server sees:
+
+```bash
+ssh -i <key> ec2-user@<EC2_HOST> 'cd /opt/studio3 && set -a && . ./.env.production && set +a && \
+  .venv/bin/python -c "from src.modules.wallet import wallet_config as w; print(w.availability())"'
+```
+
+It should print `{'apple': True, 'google': True}`.
+
+**Outside the server:**
+
+- **Google Wallet console** (pay.google.com/business/console, profile Studio 3): the service
+  account above is a user with Developer access, which is what lets the server issue passes.
+  Until publishing access is approved, add testers' Gmail addresses under **Users** too. Only
+  admins of the profile see Users.
+- **Firebase** (project `studio-3-916e0`): the Android and iPhone apps are registered as
+  `com.studio3.discover`; their config files are in the app repo. The APNs key `VHXGZST7G8` is
+  uploaded for both development and production.
+- **Google Cloud organisation policy:** studio-3.co blocks service-account keys by default.
+  The project Studio 3 overrides `iam.managed.disableServiceAccountKeyCreation` (not enforced)
+  so these two keys could be made. Changing it needs the Organization Policy Administrator role.
+
+**Renewals (put them in a calendar):**
+
+| What | When | If missed |
+|---|---|---|
+| Apple Pass Type ID certificate | Expires **21 Dec 2027**; renew about 1 Dec 2027 | New tickets can't be added to Apple Wallet |
+| Apple Developer membership | Renews **26 Jul 2027** | Apple can switch off the pass certificate and push |
+
+Renewing the pass certificate: a new certificate signing request in Keychain Access, a new
+certificate on the same Pass Type ID, export `pass.p12` again, update the two `APPLE_PASS_CERT_*`
+settings, deploy. macOS Keychain saves `.p12` files in an encoding the server's crypto library
+warns about; re-save it with the `cryptography` library before use (as done on 21 Nov).
 
 ---
 
