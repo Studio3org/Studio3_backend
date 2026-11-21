@@ -2,14 +2,19 @@
 
 * **Quote (checkout).** The buyer picks an address, speed, delivery type and insurance; we
   ask Convelio for a quote and store it. An instant price (`created`) can be bought straight
-  away. A custom quote (`processing`) is priced by Convelio within 24 hours: nothing is
-  reserved (D-2), and the buyer is told when it's `ready`. A quote can be bought on for
-  SHIPPING_QUOTE_VALID_HOURS.
-* **Estimate (piece page).** Convelio's estimate when it gives one; otherwise a range from a
-  size-and-weight table (decision S-1), until Convelio enables US estimates.
+  away; that is the usual case on US routes (Convelio, 21 Nov). A custom quote (`processing`)
+  is priced by Convelio's team, within 24 hours: large works framed under glass, and Alaska,
+  Hawaii and US territories. Nothing is reserved (D-2), and the buyer is told when it's
+  `ready`. A quote can be bought on for SHIPPING_QUOTE_VALID_HOURS.
+* **Estimate (piece page).** Convelio's estimate, saved for a day so piece views don't spend the
+  monthly call limit. When Convelio has no automatic estimate (422), the answer is "quote on
+  request" (their recommendation) — the checkout's quote then goes to their team. The
+  size-and-weight table is only for when Convelio is switched off.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -146,16 +151,18 @@ def pending_for(db: Session, provider_quote_id: str) -> Optional[ShippingQuote]:
 
 # --- estimates (piece page, B19) ---------------------------------------------------------------
 
-# Decision S-1: until Convelio prices US estimates, a range by billable weight — the larger of
-# the real weight and the volumetric weight (L x W x H / 5000). Placeholder figures, to be
-# tuned from real Convelio quotes; each row is (up to kg, low cents, high cents).
+# Only for when Convelio is switched off: a range by billable weight — the larger of the real
+# weight and the volumetric weight (L x W x H / 5000). Set from Convelio's sandbox prices of
+# 21 Nov (Brooklyn to Los Angeles: 3 kg unframed $937, 8 kg $1,840); each row is
+# (up to kg, low cents, high cents).
 ESTIMATE_BANDS = (
-    (5, 150_00, 350_00),
-    (15, 250_00, 600_00),
-    (40, 450_00, 1_000_00),
-    (100, 900_00, 2_000_00),
-    (None, 1_800_00, 4_500_00),
+    (5, 700_00, 1_200_00),
+    (15, 1_200_00, 2_200_00),
+    (40, 2_000_00, 3_500_00),
+    (100, 3_000_00, 6_000_00),
+    (None, 5_000_00, 10_000_00),
 )
+
 
 
 def billable_kg(piece: Piece) -> float:
@@ -172,24 +179,87 @@ def table_estimate(piece: Piece) -> dict:
     raise AssertionError("ESTIMATE_BANDS has no open-ended band")
 
 
+ESTIMATE_CACHE_SECONDS = 24 * 3600       # an answer, priced or "no automatic estimate"
+ESTIMATE_BUSY_CACHE_SECONDS = 15 * 60    # Convelio over its limit or down: ask again later
+ON_REQUEST_MESSAGE = "Shipping is quoted at checkout."
+
+
+def _on_request() -> dict:
+    return {"available": True, "source": "on_request", "lowCents": None, "highCents": None,
+            "currency": "USD", "message": ON_REQUEST_MESSAGE}
+
+
+def _estimate_cache_key(piece: Piece, pickup: Optional[Address], postcode: Optional[str],
+                        state: Optional[str]) -> str:
+    """Everything the price depends on is in the key, so an edit to the piece or the artist's
+    pickup address simply stops matching the old answer."""
+    basis = [
+        str(piece.package_length_cm), str(piece.package_width_cm), str(piece.package_height_cm),
+        str(piece.weight_kg), piece.declared_value_cents or piece.price_cents,
+        convelio_mapper.guess_item_type(piece), convelio_mapper.guess_materials(piece),
+        getattr(piece, "shipping_packing", None),
+        str(pickup.id) if pickup else None,
+        pickup.updated_at.isoformat() if pickup is not None and getattr(pickup, "updated_at", None) else None,
+    ]
+    fingerprint = hashlib.sha256(json.dumps(basis, default=str).encode()).hexdigest()[:16]
+    return f"shipping:estimate:{piece.id}:{postcode or state or '-'}:{fingerprint}"
+
+
+def _cached(key: str) -> Optional[dict]:
+    from src.shared.config.redis_client import get_redis_client
+
+    try:
+        raw = get_redis_client().get(key)
+        return json.loads(raw) if raw else None
+    except Exception:  # noqa: BLE001 — a cache problem never breaks the piece page
+        return None
+
+
+def _remember(key: str, value: dict, seconds: int) -> None:
+    from src.shared.config.redis_client import get_redis_client
+
+    try:
+        get_redis_client().set(key, json.dumps(value), ex=seconds)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def estimate(db: Session, piece: Piece, *, postcode: Optional[str], state: Optional[str]) -> dict:
     missing = convelio_mapper.missing_for_piece(piece)
     if missing:
         return {"available": False, "reason": "The artist hasn't added the packed size and weight yet.",
                 "missing": missing}
-    if shipping_config.enabled():
-        artist = db.get(User, piece.user_id)
-        try:
-            body = convelio_mapper.estimate_body(piece=piece, pickup_address=pickup_address(db, artist),
-                                                 postcode=postcode, state=state)
-            result = convelio_client.estimate(body)
-            fields = convelio_mapper.price_fields(result.get("price") or result)
-            if fields.get("price_incl_cents"):
-                cents = int(fields["price_incl_cents"])
-                return {"available": True, "source": "convelio", "lowCents": cents,
-                        "highCents": cents, "currency": "USD"}
-        except AppError as exc:
-            # A 422 is Convelio saying "no estimate for this route" — expected for US routes
-            # today. Fall back to the table.
-            logger.info("Convelio estimate unavailable for piece %s: %s", piece.id, exc.message)
-    return {"available": True, "source": "table", "currency": "USD", **table_estimate(piece)}
+    if not shipping_config.enabled():
+        return {"available": True, "source": "table", "currency": "USD", **table_estimate(piece)}
+    if convelio_mapper.quoted_by_hand(piece):
+        return _on_request()  # Convelio never estimates these; no call spent finding out
+    artist = db.get(User, piece.user_id)
+    pickup = pickup_address(db, artist)
+    if pickup is None:
+        return {"available": False, "reason": "The artist hasn't added a pickup address yet.",
+                "missing": ["pickup address"]}
+    key = _estimate_cache_key(piece, pickup, postcode, state)
+    hit = _cached(key)
+    if hit is not None:
+        return hit
+    try:
+        body = convelio_mapper.estimate_body(piece=piece, pickup_address=pickup,
+                                             postcode=postcode, state=state)
+        result = convelio_client.estimate(body)
+    except convelio_client.ConvelioError as exc:
+        logger.info("No Convelio estimate for piece %s: %s", piece.id, exc.message)
+        answered = getattr(exc, "upstream", None) == 422  # a real "no estimate", worth a day
+        _remember(key, _on_request(), ESTIMATE_CACHE_SECONDS if answered else ESTIMATE_BUSY_CACHE_SECONDS)
+        return _on_request()
+    except AppError as exc:  # our own checks: a pickup address outside the US
+        logger.info("No estimate for piece %s: %s", piece.id, exc.message)
+        return _on_request()
+    fields = convelio_mapper.price_fields(result.get("price") or result)
+    if not fields.get("price_incl_cents"):
+        _remember(key, _on_request(), ESTIMATE_CACHE_SECONDS)
+        return _on_request()
+    cents = int(fields["price_incl_cents"])
+    answer = {"available": True, "source": "convelio", "lowCents": cents, "highCents": cents,
+              "currency": "USD"}
+    _remember(key, answer, ESTIMATE_CACHE_SECONDS)
+    return answer

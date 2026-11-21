@@ -21,6 +21,7 @@ Read this first if you are coming back to the server rather than building it.
 | Stripe | **Live** keys (`sk_live_`) |
 | Convelio | **Sandbox** key (`sk_test_`) while the team tests |
 | Convelio webhooks | Sandbox webhooks registered to `https://api.studio-3.co/api/webhooks/convelio` |
+| Quote validity | 6 hours (`SHIPPING_QUOTE_VALID_HOURS`), until Convelio confirms its own |
 
 **Live Stripe with sandbox Convelio means real money but no courier.** It is fine for team
 testing and not for real buyers:
@@ -376,7 +377,8 @@ tracking back to us through webhooks.
 CONVELIO_ENABLED=true
 CONVELIO_API_KEY='sk_test_...'     # the sandbox key now; sk_live_... at launch
 # CONVELIO_BASE_URL               leave unset: the key's prefix picks sandbox or production
-SHIPPING_QUOTE_VALID_HOURS=24
+# CONVELIO_WEBHOOK_SECRET         only if Convelio signs live webhooks with a token other than the key
+SHIPPING_QUOTE_VALID_HOURS=6       # prices change daily; raise once Convelio confirms how long quotes hold
 SHIPPING_INSURANCE_DEFAULT=true
 ORDER_AUTO_COMPLETE_DAYS=7
 ```
@@ -401,7 +403,9 @@ Check: `curl -X POST https://api.studio-3.co/api/webhooks/convelio -d '{}'` shou
 **401**, because an unsigned call is rejected.
 
 **Limits:** 100,000 Convelio calls a month across all endpoints. After that every call gets a
-429, including checkout quotes and bookings.
+429, including checkout quotes and bookings. The piece-page estimate saves each answer for a day
+per piece and ZIP to stay well under it. A 429 is logged as an error naming the monthly limit:
+`journalctl -u studio3-api | grep "monthly API call limit"`.
 
 ---
 
@@ -427,11 +431,15 @@ Check: `curl -X POST https://api.studio-3.co/api/webhooks/convelio -d '{}'` shou
 2. Register the live webhooks: the two commands in step 12, with the live key loaded.
 3. **Check how live webhooks are signed.** Convelio says production deliveries are signed with
    "your live secret token". We asked whether that is the `sk_live_` API key or a separate
-   token, and are waiting on their answer. If it's the key, nothing changes. If it's separate,
-   the server needs one new setting (for example `CONVELIO_WEBHOOK_SECRET`) **before** going
-   live, or every live webhook is rejected with 401 and orders never move past paid.
-4. Still waiting on Convelio: instant prices and estimates for US routes, quote validity,
-   cancellations, coverage, transit times, and dimensions being swapped in their responses.
+   token. If it's the key, nothing changes. If it's separate, put it in
+   `CONVELIO_WEBHOOK_SECRET` in `deploy/config.env` before deploying the live key, or every
+   live webhook is rejected with 401 and orders never move past paid.
+4. **Quote validity.** `SHIPPING_QUOTE_VALID_HOURS` is 6 until Convelio says how long a
+   production quote holds; set it to their answer.
+5. Answered on 21 Nov: US routes get instant prices and estimates. Only large works framed
+   under glass (about 95 × 75 cm and up) and Alaska, Hawaii and US territories are priced by
+   hand. Still waiting on Convelio: the signing token, quote validity, cancellation fees,
+   coverage, transit times, and dimensions being swapped in their responses.
 
 ---
 

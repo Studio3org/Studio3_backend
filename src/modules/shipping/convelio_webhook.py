@@ -6,7 +6,8 @@ anything that could fail. Processing runs after, in the background, and a failur
 the stored row for ops — never surfaced to Convelio.
 
 **Signature:** `X-Convelio-signature` is the lowercase hex HMAC-SHA256 of the raw body, keyed
-with our API key (Convelio's answer of 9 Nov). There's no event id, so duplicates are caught
+with our API key (Convelio's answer of 9 Nov), or with CONVELIO_WEBHOOK_SECRET when that is set
+(production is signed with "your live secret token", which may be a separate value). There's no event id, so duplicates are caught
 by a hash of the body.
 
 **Statuses (D-8)** map onto the existing order and shipment states — no new order states:
@@ -79,7 +80,7 @@ def _now() -> datetime:
 
 
 def valid_signature(raw: bytes, signature: str) -> bool:
-    key = shipping_config.api_key()
+    key = shipping_config.webhook_secret()
     if not key or not signature:
         return False
     expected = hmac.new(key.encode(), raw, hashlib.sha256).hexdigest()

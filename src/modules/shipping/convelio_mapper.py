@@ -23,6 +23,24 @@ MATERIALS = ("glass", "stone", "ceramic", "plaster_concrete", "resin", "none", "
 PACKINGS = ("not_packed", "wood_crated")
 
 
+# Convelio, 21 Nov: a flat work framed under glass larger than roughly 95 x 75 cm needs a crate
+# too big for their automatic courier rates, so it is always priced by hand (they are
+# reviewing the limit). Checked on the packed size, either way round.
+GLAZED_HAND_PRICED_CM = (95, 75)
+
+
+def quoted_by_hand(piece) -> bool:
+    """Whether Convelio will always price this piece by hand (no instant price, no estimate)."""
+    if "framed_glass" not in guess_materials(piece):  # what Convelio is sent
+        return False
+    try:
+        sides = sorted((float(piece.package_length_cm), float(piece.package_width_cm)), reverse=True)
+    except (TypeError, ValueError):
+        return False
+    big, small = GLAZED_HAND_PRICED_CM
+    return sides[0] >= big and sides[1] >= small
+
+
 class ShippingNotReady(AppError):
     """The piece or an address is missing something Convelio needs. 409 with the list."""
 

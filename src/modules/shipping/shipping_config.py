@@ -6,7 +6,11 @@ client is a setting here, so the answer changes a value, not the code.
   environment without Convelio.
 * CONVELIO_API_KEY / CONVELIO_BASE_URL — `sk_test_` keys go to the sandbox unless the URL is
   set.
-* SHIPPING_QUOTE_VALID_HOURS — how long a quote can be bought on (pending Convelio's answer).
+* CONVELIO_WEBHOOK_SECRET — what Convelio signs webhooks with, when that isn't the API key.
+  Empty = the API key (what the sandbox does). Convelio said production is signed with "your
+  live secret token"; we asked whether that is the sk_live_ key, so either answer is a setting.
+* SHIPPING_QUOTE_VALID_HOURS — how long a quote can be bought on. 6 hours by default: prices
+  change daily (Convelio, 21 Nov), and their own validity is still unanswered.
 * ORDER_AUTO_COMPLETE_DAYS — D-9: days after delivery before an unconfirmed order completes
   and the artist is paid.
 * SHIPPING_INSURANCE_DEFAULT — D-4: insurance pre-ticked.
@@ -35,6 +39,10 @@ def api_key() -> str:
     return (os.getenv("CONVELIO_API_KEY") or "").strip()
 
 
+def webhook_secret() -> str:
+    return (os.getenv("CONVELIO_WEBHOOK_SECRET") or "").strip() or api_key()
+
+
 def enabled() -> bool:
     return _flag("CONVELIO_ENABLED", True) and bool(api_key())
 
@@ -47,7 +55,7 @@ def base_url() -> str:
 
 
 def quote_valid_hours() -> float:
-    return max(1.0, _number("SHIPPING_QUOTE_VALID_HOURS", 24))
+    return max(1.0, _number("SHIPPING_QUOTE_VALID_HOURS", 6))
 
 
 def auto_complete_days() -> float:

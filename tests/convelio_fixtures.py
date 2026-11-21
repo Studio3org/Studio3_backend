@@ -19,6 +19,7 @@ class FakeConvelio:
         self.mode = "instant"      # instant | processing
         self.order_mode = "ok"     # ok | timeout | refuse
         self.estimate_mode = "422"
+        self.estimates = 0
         self.price = {"currency_code": "USD", "vat_excluded_amount": 340_00,
                       "vat_included_amount": 340_00, "vat_amount": 0, "insurance_amount": 25_00}
 
@@ -43,8 +44,13 @@ class FakeConvelio:
                 "price": self.price}
 
     def estimate(self, body):
+        self.estimates += 1
         if self.estimate_mode == "422":
-            raise convelio_client.ConvelioError("Shipping couldn't be priced: no estimate", 422)
+            raise convelio_client.ConvelioError("Shipping couldn't be priced: no estimate", 422,
+                                                upstream=422)
+        if self.estimate_mode == "429":
+            raise convelio_client.ConvelioError("The shipping service is busy right now. Please try "
+                                                "again shortly.", 503, upstream=429)
         return {"price": {"vat_excluded_amount": 300_00, "vat_included_amount": 300_00}}
 
 
