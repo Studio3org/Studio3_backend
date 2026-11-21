@@ -7,7 +7,8 @@ tax — is charged to the same saved card without the winner doing anything:
 2. **Instant price:** the winner's order is created and the balance charged off-session at
    once. It's paid through the same path as any order (the Stripe webhook's), so the ledger,
    the payout row and the courier booking are exactly a normal sale's.
-3. **Custom quote** (most US routes in the sandbox today): the auction waits in
+3. **Custom quote** (the exception: large works framed under glass, and Alaska, Hawaii
+   and US territories): the auction waits in
    `pending_quote`; the winner is told the shipping price is on its way, and Convelio's
    `custom_quote_ready` webhook finishes step 2.
 4. **The balance charge fails:** the order is called off (the piece goes back to the winner)

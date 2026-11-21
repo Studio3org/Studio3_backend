@@ -69,6 +69,13 @@ def _problem(response: httpx.Response) -> ConvelioError:
     if response.status_code == 422:
         return ConvelioError(f"Shipping couldn't be priced: {detail}", 422,
                              upstream=422, fields=fields)
+    if response.status_code == 429:
+        # Convelio allows 100,000 calls a month across all endpoints, then answers 429 to
+        # everything until the month turns — checkout quotes and bookings included.
+        logger.error("Convelio 429 on %s: the monthly API call limit (100,000) is used up.",
+                     response.request.url.path)
+        return ConvelioError("The shipping service is busy right now. Please try again shortly.",
+                             503, upstream=429)
     if response.status_code in (400, 404):
         return ConvelioError(f"Shipping request was refused: {detail}", 400,
                              upstream=response.status_code, fields=fields)

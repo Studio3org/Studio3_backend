@@ -209,18 +209,127 @@ def test_a_refused_booking_can_be_booked_again_by_ops(db, client, auth_headers, 
 
 # --- estimate, pickup address, event pickup ----------------------------------------------------
 
-def test_the_piece_page_estimate_falls_back_to_the_size_table(db, client, convelio):
-    _, piece = _shippable(db)
-    data = client.get(f"/api/pieces/{piece.id}/shipping-estimate?zip=90049").get_json()["data"]
-    assert data["available"] is True and data["source"] == "table"
-    assert data["lowCents"] < data["highCents"]
+def _estimate(client, piece, query="?zip=90049"):
+    return client.get(f"/api/pieces/{piece.id}/shipping-estimate{query}").get_json()["data"]
 
+
+def test_the_piece_page_estimate_is_convelios_price_saved_for_a_day(db, client, convelio, flush_redis):
+    """Convelio, 21 Nov: estimates work on US routes. Piece views must not spend the monthly
+    call limit, so one answer serves a piece and ZIP until something it depends on changes."""
     convelio.estimate_mode = "ok"
-    data = client.get(f"/api/pieces/{piece.id}/shipping-estimate").get_json()["data"]
-    assert data["source"] == "convelio" and data["lowCents"] == 300_00
+    _, piece = _shippable(db)
 
+    first = _estimate(client, piece)
+    again = _estimate(client, piece)
+
+    assert first == again
+    assert first["source"] == "convelio" and first["lowCents"] == first["highCents"] == 300_00
+    assert convelio.estimates == 1, "the second view is answered from the cache"
+    _estimate(client, piece, "?zip=10001")
+    assert convelio.estimates == 2, "another ZIP is another route"
+    piece.weight_kg = 9
+    db.commit()
+    _estimate(client, piece)
+    assert convelio.estimates == 3, "a changed piece is priced again"
+
+
+def test_no_automatic_estimate_is_quote_on_request_not_a_guess(db, client, convelio, flush_redis):
+    _, piece = _shippable(db)  # the fake answers 422, as Convelio does for routes it can't price
+
+    data = _estimate(client, piece)
+    _estimate(client, piece)
+
+    assert data["available"] is True and data["source"] == "on_request"
+    assert data["lowCents"] is None and data["highCents"] is None
+    assert data["message"] == "Shipping is quoted at checkout."
+    assert convelio.estimates == 1, "a 422 is an answer too, and saved like one"
+
+
+def test_over_convelios_monthly_limit_the_piece_page_says_quote_on_request(db, client, convelio,
+                                                                          flush_redis):
+    convelio.estimate_mode = "429"
+    _, piece = _shippable(db)
+
+    assert _estimate(client, piece)["source"] == "on_request"
+
+
+def test_a_large_glazed_piece_is_quoted_by_hand_without_asking_convelio(db, client, convelio, flush_redis):
+    convelio.estimate_mode = "ok"
+    _, big = _shippable(db)  # packed 102 x 77 cm
+    big.shipping_materials = ["framed_glass"]
+    _, small = _shippable(db)
+    small.package_length_cm, small.package_width_cm = 60, 50
+    small.shipping_materials = ["framed_glass"]
+    db.commit()
+
+    assert _estimate(client, big)["source"] == "on_request"
+    assert convelio.estimates == 0
+    assert client.get(f"/api/pieces/{big.id}").get_json()["data"]["shippingQuotedByHand"] is True
+    assert client.get(f"/api/pieces/{small.id}").get_json()["data"]["shippingQuotedByHand"] is False
+    assert _estimate(client, small)["source"] == "convelio", "smaller glazed work is priced instantly"
+
+
+def test_the_estimate_still_works_when_redis_is_down(db, client, convelio, monkeypatch):
+    from src.shared.config import redis_client
+
+    def down():
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(redis_client, "get_redis_client", down)
+    convelio.estimate_mode = "ok"
+    _, piece = _shippable(db)
+
+    assert _estimate(client, piece)["source"] == "convelio"
+
+
+def test_the_size_table_is_only_for_when_convelio_is_off(db, client, monkeypatch):
+    monkeypatch.setenv("CONVELIO_ENABLED", "false")
+    _, piece = _shippable(db)
+
+    data = _estimate(client, piece)
+
+    assert data["source"] == "table" and data["lowCents"] < data["highCents"]
+    assert data["lowCents"] >= 700_00, "set from Convelio's real prices, not the old guesses"
     bare = make_piece(db, make_user(db, seller=True), price_cents=100_00, status="live")
-    assert client.get(f"/api/pieces/{bare.id}/shipping-estimate").get_json()["data"]["available"] is False
+    assert _estimate(client, bare)["available"] is False
+
+
+def test_a_convelio_429_is_the_monthly_limit_not_an_outage():
+    import httpx
+
+    from src.modules.shipping import convelio_client
+
+    error = convelio_client._problem(
+        httpx.Response(429, request=httpx.Request("POST", "https://api.convelio.test/v2/quote")))
+
+    assert (error.status_code, error.upstream) == (503, 429)
+    assert error.message == "The shipping service is busy right now. Please try again shortly."
+
+
+def test_webhooks_check_a_separate_signing_secret_when_one_is_set(db, client, convelio, monkeypatch):
+    import hashlib
+    import hmac
+
+    monkeypatch.setenv("CONVELIO_WEBHOOK_SECRET", "live_signing_token")
+    event = {"event": "quote_paid", "created": "y", "payload": {"quote_id": "q2"}}
+
+    assert signed_webhook(client, event).status_code == 401, "the API key no longer signs"
+    raw = json.dumps(event).encode()
+    sig = hmac.new(b"live_signing_token", raw, hashlib.sha256).hexdigest()
+    ok = client.post("/api/webhooks/convelio", data=raw, content_type="application/json",
+                     headers={"X-Convelio-signature": sig})
+    assert ok.status_code == 200
+
+
+def test_a_quote_can_be_bought_on_for_6_hours_by_default(db, client, auth_headers, convelio, monkeypatch):
+    monkeypatch.delenv("SHIPPING_QUOTE_VALID_HOURS", raising=False)
+    _, piece = _shippable(db)
+    buyer, address = _buyer(db)
+
+    quote = _quote(client, auth_headers(buyer), piece, address).get_json()["data"]
+
+    left = datetime.fromisoformat(quote["expiresAt"]) - datetime.now(timezone.utc)
+    assert timedelta(hours=5, minutes=55) < left <= timedelta(hours=6)
 
 
 def test_the_pickup_address_is_the_artists_own_us_address_with_a_phone(db, client, auth_headers):

@@ -141,6 +141,15 @@ def piece_listing_state(piece: Piece) -> Optional[str]:
     return None
 
 
+def _quoted_by_hand(piece: Piece) -> bool:
+    from src.modules.shipping.convelio_mapper import quoted_by_hand
+
+    try:
+        return quoted_by_hand(piece)
+    except Exception:  # noqa: BLE001 — a display hint, never worth failing a piece response
+        return False
+
+
 def piece_to_dict(piece: Piece, media: Optional[list[PieceMedia]] = None) -> dict:
     listing_state = piece_listing_state(piece)
     images = [
@@ -184,6 +193,9 @@ def piece_to_dict(piece: Piece, media: Optional[list[PieceMedia]] = None) -> dic
         "shippingItemType": piece.shipping_item_type,
         "shippingPacking": piece.shipping_packing,
         "shippingMaterials": piece.shipping_materials or [],
+        # Large and framed under glass: Convelio always prices it by hand (21 Nov), so buyers
+        # see "quote on request" and wait a few hours at checkout. Never blocks a listing.
+        "shippingQuotedByHand": _quoted_by_hand(piece),
         "location": piece.location,
         "mediaAspectRatio": piece.media_aspect_ratio,
         "yearCreated": piece.year_created,

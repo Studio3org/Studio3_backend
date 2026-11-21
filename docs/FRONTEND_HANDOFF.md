@@ -1116,25 +1116,33 @@ For example: "To sell this piece, add its package weight, package length, pickup
   - `400` "shippingItemType must be one of: …";
   - `400` "shippingPacking must be not_packed or wood_crated.";
   - `400` "shippingMaterials must be a list from: …".
+- **`shippingQuotedByHand`** (bool, on every piece): `true` when the piece is framed under glass (`framed_glass` in `shippingMaterials`, or "glass"/"glazed" in the framing text) and its packed size is about 95 × 75 cm or more, either way round. Convelio always prices these by hand: their crate is too large for automatic courier rates (Convelio, 21 Nov; they are reviewing the limit). It never blocks a listing.
 
 **App changes:**
 - [ ] Listing form: packed size in inches, weight in pounds, packing, item type, and materials or framing. **Required to list for sale while Convelio is on.** Show the `400` message, and send the artist to the Pickup address screen when it names it.
 - [ ] A Pickup address screen in Settings, Selling.
 - [ ] Show `shippingReady.missing` to the artist.
+- [ ] When `shippingQuotedByHand` is true, tell the artist after saving: "Large framed works under glass get a hand-priced shipping quote. Buyers wait a few hours for the price at checkout."
 
 ### 8.2 The piece page estimate (B19)
 
-`GET /api/pieces/:id/shipping-estimate?zip=&state=` (no sign-in needed):
+`GET /api/pieces/:id/shipping-estimate?zip=&state=` (no sign-in needed). Send the viewer's ZIP when known; without it, the estimate is for the US in general.
 
-```json
-{"available": true, "source": "table", "lowCents": 25000, "highCents": 60000, "currency": "USD", "live": false}
-```
+`source` says what kind of answer it is:
 
-- `source: "convelio"` when Convelio prices it; for now it doesn't for US routes, so `source` is `"table"`, a range from the packed size and weight.
-- `available: false` when the artist hasn't added the size and weight. That response is `{available: false, missing, reason, live}`, with no `source`, `lowCents` or `highCents`.
+| `source` | Response | Show |
+|---|---|---|
+| `convelio` | `{"available": true, "source": "convelio", "lowCents": 93700, "highCents": 93700, "currency": "USD", "live": true}` | "Shipping about $937". Convelio's estimate: one figure, so `lowCents` equals `highCents` |
+| `on_request` | `{"available": true, "source": "on_request", "lowCents": null, "highCents": null, "currency": "USD", "message": "Shipping is quoted at checkout.", "live": true}` | The `message`. Convelio has no automatic price for this piece and route, so its team prices the quote at checkout |
+| `table` | `{"available": true, "source": "table", "lowCents": 120000, "highCents": 220000, "currency": "USD", "live": false}` | "Shipping from about $1,200 to $2,200". Only when Convelio is switched off on the server: a range from the packed size and weight |
+
+- **`on_request` happens for:** large works framed under glass (`shippingQuotedByHand`), Alaska, Hawaii and US territories, and for a short while when Convelio is busy or over its monthly limit. That is Convelio's own recommendation (21 Nov): show "quote on request" and let the checkout's quote go to their team.
+- `available: false` when the artist hasn't added the packed size and weight, or a pickup address. That response is `{available: false, missing, reason, live}`, with no `source`, `lowCents` or `highCents`.
+- Answers are saved on the server for up to a day per piece and ZIP, and change when the artist edits the piece. Calling it on every piece view is fine.
+- **Older builds** read only `available`, `lowCents` and `highCents`, and hide the line when the amounts are `null`. So an `on_request` answer shows nothing there, rather than an error.
 
 **App changes:**
-- [ ] "Shipping from about $250 to $600" on the piece page.
+- [ ] Show one of the three answers above on the piece page. For `on_request`, show `message`.
 
 ### 8.3 Checkout with a live quote (`collect_piece_sheet.dart`)
 
@@ -1153,7 +1161,7 @@ For example: "To sell this piece, add its package weight, package length, pickup
 ```
 
 - The call takes **2 to 9 seconds**, and the server itself waits up to 30 seconds for Convelio plus 10 to connect. Show a loading state and use a client timeout of about **45 seconds**.
-- **`pending: true`** (`status: "processing"`) means Convelio is pricing it by hand, within 24 hours. The prices are `null`. Show "Shipping quote on its way: we'll notify you".
+- **`pending: true`** (`status: "processing"`) means Convelio is pricing it by hand, within 24 hours. It's the exception on US routes: large works framed under glass, and Alaska, Hawaii and US territories. Typical routes get an instant price. The prices are `null`. Show "Shipping quote on its way: we'll notify you".
   - Nothing is reserved. The buyer gets `shipping_quote_ready` (title "Shipping quote ready", target the piece, `payload: {quoteId, expiresAt}`).
   - `GET /api/shipping-quotes/:id` then shows `status: "ready"` with prices. It reads what the server has stored and never asks Convelio again, so poll it only after the notification. Someone else's quote is `404` "Shipping quote not found."
 - Quote statuses: `created` (instant price), `processing` (pending), `ready` (priced by hand), `expired`, `used` (an order was placed on it) and `failed`.
@@ -1180,7 +1188,7 @@ For example: "To sell this piece, add its package weight, package length, pickup
 | Case | Status and message |
 |---|---|
 | The quote is still pending | `409` "This shipping quote is still being priced. We'll let you know when it's ready." |
-| The quote has expired | `409` "This shipping quote has expired. Get a new one." (expires after 24 hours for now) |
+| The quote has expired | `409` "This shipping quote has expired. Get a new one." (after 6 hours for now: Convelio's prices change daily, and it hasn't confirmed how long a quote holds) |
 | The quote was used or failed | `409` "This shipping quote can't be used any more. Get a new one." (a quote is `used` once its order's courier is booked) |
 | The quote is for another address | `409` "That shipping quote is for a different address." |
 | Convelio on, no `quoteId` | `400` "Get a shipping quote for this address first (quoteId)." |
@@ -1246,7 +1254,8 @@ Order responses and the piece's `viewerOrder` carry the shipment:
 
 - **Settings** (all optional):
   - `CONVELIO_ENABLED`, `CONVELIO_API_KEY` (`CONVELIO_BASE_URL` is optional);
-  - `SHIPPING_QUOTE_VALID_HOURS` (24) and `SHIPPING_INSURANCE_DEFAULT` (true);
+  - `CONVELIO_WEBHOOK_SECRET`, only if Convelio signs production webhooks with a token other than the API key;
+  - `SHIPPING_QUOTE_VALID_HOURS` (6) and `SHIPPING_INSURANCE_DEFAULT` (true);
   - `ORDER_AUTO_COMPLETE_DAYS` (7);
   - `SALES_TAX_PROVIDER`: `flat`, the default, until the accountant agrees to `stripe`.
 - **Webhook:** `POST /api/webhooks/convelio`, signature-checked. Each event is stored first, then processed. `scripts/register_convelio_webhooks.py` registers it for all five events.
@@ -1263,7 +1272,7 @@ Once the hammer price has been charged at close (7a), the rest is charged to the
 1. **At the close**, in the same commit that settles the auction on its winner, the server decides whether 7b applies and sets `autoCheckout.state`: `manual` if it doesn't (see "Not used" below), otherwise `pending_quote`.
 2. Convelio is asked for a quote to the winner's **Ship to** address, the `addressId` sent with their first bid (7a.1). The quote is always Regular speed, curbside, with the default insurance; the winner doesn't choose.
 3. **Instant price:** the winner's order is created and shipping, insurance and tax are charged at once. The courier is booked exactly as for any sale (8.3, 8.4).
-4. **Custom quote** (Convelio prices it by hand within 24 hours): the winner gets `auction_shipping_pending` ("Shipping price on its way"). The state stays `pending_quote`, and the charge happens automatically when Convelio's price arrives; no checkout to come back to. There is **no timeout**: only Convelio's webhook moves it on.
+4. **Custom quote** (Convelio prices it by hand within 24 hours; the exception, for large works framed under glass and for Alaska, Hawaii and US territories): the winner gets `auction_shipping_pending` ("Shipping price on its way"). The state stays `pending_quote`, and the charge happens automatically when Convelio's price arrives; no checkout to come back to. There is **no timeout**: only Convelio's webhook moves it on.
 5. **That charge fails** (declined, or no saved card): the order is called off and the piece goes back to the winner. The state becomes `failed`; they get `auction_shipping_failed` ("Finish your purchase") and complete at the existing `POST /api/pieces/:id/auction-checkout` with another card.
 
 When it's done the winner gets `auction_shipping_charged` ("Delivery booked"), and the piece shows its `viewerOrder` with tracking (8.4). All three 7b notifications target the piece, with `payload: {auctionId}`.
@@ -1464,7 +1473,7 @@ The piece's auction summary is present for `draft`, `live`, `closing`, `awaiting
 | Value | Meaning |
 |---|---|
 | `created` | Instant price, ready to buy |
-| `processing` | Custom quote; Convelio prices it within 24 hours (`pending: true`) |
+| `processing` | Custom quote; Convelio prices it within 24 hours (`pending: true`). Large glazed works, Alaska, Hawaii and territories |
 | `ready` | A custom quote that has been priced, ready to buy |
 | `expired` | Past `expiresAt`; get a new one |
 | `used` | An order was placed and booked on it |

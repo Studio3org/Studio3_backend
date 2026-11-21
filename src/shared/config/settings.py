@@ -109,7 +109,10 @@ ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar("CONVELIO_API_KEY", "Convelio API key (sk_test_ sandbox / sk_live_ production). Also "
            "verifies their webhook signatures.", secret=True),
     EnvVar("CONVELIO_BASE_URL", "Override the Convelio API URL (defaults from the key's prefix)."),
-    EnvVar("SHIPPING_QUOTE_VALID_HOURS", "Hours a shipping quote can be bought on.", default="24"),
+    EnvVar("CONVELIO_WEBHOOK_SECRET", "What Convelio signs webhooks with, if not the API key. "
+           "Empty = CONVELIO_API_KEY.", secret=True),
+    EnvVar("SHIPPING_QUOTE_VALID_HOURS", "Hours a shipping quote can be bought on (prices change "
+           "daily; 6 until Convelio confirms its own validity).", default="6"),
     EnvVar("SHIPPING_INSURANCE_DEFAULT", "Shipping insurance pre-ticked at checkout.", default="true"),
     EnvVar("ORDER_AUTO_COMPLETE_DAYS",
            "Days after delivery before an unconfirmed order completes and the artist is paid.",

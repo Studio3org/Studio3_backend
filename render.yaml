@@ -114,8 +114,10 @@ services:
         value: "true"
       - key: CONVELIO_API_KEY
         sync: false
+      - key: CONVELIO_WEBHOOK_SECRET
+        sync: false
       - key: SHIPPING_QUOTE_VALID_HOURS
-        value: "24"
+        value: "6"
       - key: SHIPPING_INSURANCE_DEFAULT
         value: "true"
       - key: ORDER_AUTO_COMPLETE_DAYS
@@ -192,8 +194,10 @@ services:
         value: "true"
       - key: CONVELIO_API_KEY
         sync: false
+      - key: CONVELIO_WEBHOOK_SECRET
+        sync: false
       - key: SHIPPING_QUOTE_VALID_HOURS
-        value: "24"
+        value: "6"
       - key: SHIPPING_INSURANCE_DEFAULT
         value: "true"
       - key: ORDER_AUTO_COMPLETE_DAYS
