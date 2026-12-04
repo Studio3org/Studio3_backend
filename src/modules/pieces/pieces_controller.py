@@ -474,6 +474,9 @@ def patch(piece_id: str):
             piece.style_tags = body["styleTags"]
         if "dimensions" in body:
             piece.dimensions = body["dimensions"]
+        # Made with AI, from Edit (B45): it was only read when the piece was made.
+        if "aiDisclosed" in body:
+            piece.ai_disclosed = bool(body["aiDisclosed"])
 
         # Listing terms move together or not at all. Previously each field was assigned
         # independently and only `isForSale` triggered validation, so {"listingType":
@@ -561,6 +564,13 @@ def list_for_user(username: str, for_sale_only: bool = False):
         from src.modules.bids import auction_list_fields
 
         auction_list_fields.add_to(db, zip(pieces, result))
+        # The series each piece is in, or null (B45): New series on the profile says which
+        # picked pieces move from another series. Batched, as the feed (B29).
+        from src.modules.feeds import feed_extras
+
+        series = feed_extras.series_for_pieces(db, [p.id for p in pieces])
+        for piece, d in zip(pieces, result):
+            d["series"] = series.get(piece.id)
         return result, 200
     finally:
         db.close()

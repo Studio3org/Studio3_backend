@@ -59,27 +59,51 @@ def _require_owned_series(db, series_id: uuid.UUID, user_id: uuid.UUID):
     return series
 
 
+def _parse_piece_ids(raw) -> list[uuid.UUID]:
+    """`pieceIds` as UUIDs, duplicates dropped, order kept. A list of strings or a 400."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise AppError("pieceIds must be a list.", 400)
+    ids: list[uuid.UUID] = []
+    for value in raw:
+        try:
+            pid = uuid.UUID(str(value))
+        except ValueError:
+            raise AppError("Piece not found.", 404)
+        if pid not in ids:
+            ids.append(pid)
+    return ids
+
+
 def create():
+    """New series with its pieces, in the order given (BACKEND_CHANGES B45, testing fix #19:
+    made from the profile by picking pieces). Every piece is checked before anything is saved:
+    one that isn't the artist's own is a 404 and no series is made. A piece in another series
+    moves into this one (a piece is in one series at most); it used to be skipped silently."""
     body = request.get_json() or {}
     name = (body.get("name") or "").strip()
     if not name:
         raise AppError("Series name is required.", 400)
-    piece_ids = body.get("pieceIds") or []
+    piece_ids = _parse_piece_ids(body.get("pieceIds"))
     db = SessionLocal()
     try:
         user = get_user_by_id(db, uuid.UUID(g.user["id"]))
+        pieces = []
+        for pid in piece_ids:
+            piece = get_piece(db, pid)
+            if not piece or piece.user_id != user.id:
+                raise AppError("Piece not found.", 404)
+            pieces.append(piece)
         series = series_dao.create_series(db, user.id, name[:200])
         description = (body.get("description") or "").strip()
         if description:
             series.description = description[:4000]
             db.commit()
-        for pid in piece_ids:
-            piece = get_piece(db, uuid.UUID(pid))
-            if not piece or piece.user_id != user.id:
-                continue
+        for piece in pieces:
             existing = series_dao.get_series_for_piece(db, piece.id)
             if existing:
-                continue
+                series_dao.remove_piece_from_series(db, existing.id, piece.id)
             series_dao.add_piece_to_series(db, series, piece)
         return series_dao.series_detail_dict(db, series), 201
     finally:
