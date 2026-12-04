@@ -619,7 +619,11 @@ def list_events():
         elif scope == "hosting":
             if viewer_id is None:
                 raise AppError("Sign in to see your events.", 401)
-            events = events_dao.list_for_host(db, viewer_id, viewer_id=viewer_id)
+            # B41: their own events and the ones they co-host, each one theirs to edit (the
+            # app reads isHost false with viewerCanEdit true as co-hosted).
+            events = events_dao.list_hosting(db, viewer_id)
+            return {"events": [{**event_card(db, e, viewer_id), "viewerCanEdit": True}
+                               for e in events]}, 200
         elif scope == "going":
             if viewer_id is None:
                 raise AppError("Sign in to see events you've registered for.", 401)

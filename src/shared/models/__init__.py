@@ -36,6 +36,7 @@ from src.shared.models.ticketing import (
 from src.shared.models.shipment import Shipment
 from src.shared.models.shipping import ProviderWebhookEvent, ShipmentDocument, ShippingQuote
 from src.shared.models.dispute import Dispute
+from src.shared.models.media_size import MediaSize
 from src.shared.models.webhook_event import StripeWebhookEvent
 from src.shared.models.audit import AuditEvent
 from src.shared.models.event import (
@@ -48,6 +49,7 @@ from src.shared.models.event import (
 )
 
 __all__ = [
+    "MediaSize",
     "User",
     "Account",
     "Session",

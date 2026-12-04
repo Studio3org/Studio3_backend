@@ -157,6 +157,9 @@ ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar("S3_PUBLIC_BASE_URL", "Public base URL media is served from.", _REQUIRED_DEPLOYED,
            aliases=("STUDIO3_S3_PUBLIC_BASE_URL",)),
     EnvVar("LOCAL_MEDIA_DIR", "Where /api/media/local writes when S3 is unconfigured (development only)."),
+    EnvVar("IMAGE_SIZES",
+           "on = make 480 and 1080 wide versions of uploaded photos and return them as imageSizes "
+           "(B40); off = originals only. Unset = on (off under the test suite).", default="on"),
 
     # --- notifications ------------------------------------------------------------------
     EnvVar("SES_FROM_EMAIL", "Verified SES sender. Unset = OTP and reset emails are skipped."),
