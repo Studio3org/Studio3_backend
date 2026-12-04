@@ -28,6 +28,10 @@ LINK_PATHS = (
     ("/share/piece/*", "The share preview for a piece"),
     ("/share/series/*", "The share preview for a series"),
     ("/share/event/*", "The share preview for an event"),
+    # B46: a Scene's link (B33) and a profile's were missing, so on iPhone they opened the
+    # browser page instead of the app.
+    ("/share/post/*", "The share preview for a Scene"),
+    ("/share/profile/*", "The share preview for a profile"),
     # Where Stripe returns an artist after Connect onboarding. Claimed so the platform
     # hands the URL straight to the app; without it the artist lands in a browser at the
     # end of payout setup, which is where this was found — as a 404, because neither the

@@ -1,4 +1,4 @@
-"""Public, unauthenticated share pages for pieces and series.
+"""Public, unauthenticated share pages for pieces, Scenes, series, events and profiles.
 
 Three audiences hit these URLs, and each gets something different:
   - A link-preview crawler (WhatsApp/iMessage/Slack/Twitter/Facebook/etc., detected by
@@ -11,12 +11,18 @@ Three audiences hit these URLs, and each gets something different:
     hatch to the real web app.
   - Not-found just redirects to the web app's home.
 Mounted outside `/api` (HTML, not JSON), like `/admin`.
+
+Nothing renders here that the app would not show a signed-out person (BACKEND_CHANGES B46): a
+piece only when public (live, reserved, sold, auction won; never a draft or a hidden one), and
+nothing from a private account but its name and photo on its profile link.
 """
 import os
 
 from flask import Blueprint, redirect, render_template, request
 
 from src.shared.config.database import SessionLocal
+from src.modules.auth.auth_dao import find_user_by_username_or_history
+from src.modules.pieces import piece_state
 from src.modules.pieces.pieces_dao import get_piece
 from src.modules.series import series_dao
 from src.modules.user.user_dao import get_user_by_id
@@ -82,15 +88,22 @@ def _open_app_page(*, deep_link: str, web_url: str, title: str, description: str
     )
 
 
+def _is_public(user) -> bool:
+    """A live account whose work anyone may see (`social_dao.can_view_content` for nobody)."""
+    return user is not None and user.deleted_at is None and user.profile_visibility != "private"
+
+
 @share_bp.get("/piece/<piece_id>")
 def share_piece(piece_id):
     web_url = f"{_web_base_url()}/piece/{piece_id}"
     db = SessionLocal()
     try:
         piece = get_piece(db, _uuid_or_none(piece_id))
-        if not piece:
+        if not piece or piece.status not in piece_state.PUBLIC_STATUSES:
             return _not_found(web_url)
         author = get_user_by_id(db, piece.user_id)
+        if not _is_public(author):
+            return _not_found(web_url)
         return _open_app_page(
             deep_link=f"studio3://piece/{piece_id}",
             web_url=web_url,
@@ -115,6 +128,8 @@ def share_post(post_id):
         if not post or post.status != "live":
             return _not_found(web_url)
         author = get_user_by_id(db, post.user_id)
+        if not _is_public(author):
+            return _not_found(web_url)
         image = post.thumbnail_url or (post.media_url if post.media_type == "image" else None)
         return _open_app_page(
             deep_link=f"studio3://post/{post_id}",
@@ -135,8 +150,10 @@ def share_series(series_id):
         series = series_dao.get_series(db, _uuid_or_none(series_id))
         if not series:
             return _not_found(web_url)
-        summary = series_dao.series_summary_dict(db, series)
         author = get_user_by_id(db, series.user_id)
+        if not _is_public(author):
+            return _not_found(web_url)
+        summary = series_dao.series_summary_dict(db, series)
         title = f"{series.name} by {author.name}" if author else series.name
         return _open_app_page(
             deep_link=f"studio3://series/{series_id}",
@@ -175,6 +192,35 @@ def share_event(event_id):
             description=(event.description or "").strip()
             or (f"Hosted by {host.name} at {where}." if host and where else "An event on Studio 3."),
             image_url=event.cover_media_url,
+        )
+    finally:
+        db.close()
+
+
+@share_bp.get("/profile/<username>")
+def share_profile(username):
+    """A profile's link (B46, testing fix #20): Share on a profile. It used to point at the
+    website, which isn't hosted yet. A private account shows its name and photo only, as the
+    app does for someone who doesn't follow it; a deleted or unknown one is not found."""
+    handle = (username or "").strip().lower()
+    web_url = f"{_web_base_url()}/profile/{handle}"
+    db = SessionLocal()
+    try:
+        # A link shared before a rename still finds the account (as the profile API does).
+        user = find_user_by_username_or_history(db, handle)[0] if handle else None
+        if not user or user.deleted_at is not None:
+            return _not_found(web_url)
+        name = (user.name or "").strip() or f"@{user.username}"
+        if user.profile_visibility == "private":
+            description = f"@{user.username} on Studio 3. This account is private."
+        else:
+            description = (user.bio or "").strip() or f"@{user.username} on Studio 3."
+        return _open_app_page(
+            deep_link=f"studio3://profile/{user.username}",
+            web_url=f"{_web_base_url()}/profile/{user.username}",
+            title=f"{name} on Studio 3",
+            description=description,
+            image_url=user.image,
         )
     finally:
         db.close()
