@@ -4,7 +4,7 @@ import uuid
 from flask import request, g
 
 from src.shared.config.database import SessionLocal
-from src.shared.constants import ALLOWED_ROLES, CURRENT_PRIVACY_VERSION, CURRENT_TERMS_VERSION
+from src.shared.constants import CURRENT_PRIVACY_VERSION, CURRENT_TERMS_VERSION
 from src.shared.storage.s3_service import validate_user_media_url, migrate_user_prefix
 from src.shared.username.claim import change_username
 from src.shared.username.constants import RATE_USERNAME_CHANGE_PER_USER
@@ -16,7 +16,7 @@ from src.modules.user.user_serializers import user_to_dict
 from src.modules.pieces.pieces_dao import list_user_pieces, get_piece
 from src.modules.social import social_dao
 from src.modules.social import block_dao
-from src.modules.user import device_dao, profile_extras
+from src.modules.user import device_dao, onboarding_roles, profile_extras
 
 
 def _resolve_target_owner(db, target_type: str, target_id: str):
@@ -263,14 +263,12 @@ def get_public_profile(username: str):
 
 
 def patch_role():
-    body = request.get_json() or {}
-    role = (body.get("role") or "").strip().lower()
-    if role not in ALLOWED_ROLES:
-        raise AppError(f"Role must be one of: {', '.join(ALLOWED_ROLES)}", 400)
+    # One or more answers (B44): `roles` kept, `role` the main one.
+    role, roles = onboarding_roles.resolve(request.get_json() or {})
     db = SessionLocal()
     try:
         user = get_user_by_id(db, uuid.UUID(g.user["id"]))
-        user = update_user_fields(db, user, role=role)
+        user = update_user_fields(db, user, role=role, roles=roles)
         return user_to_dict(db, user, viewer_id=user.id), 200
     finally:
         db.close()
@@ -323,8 +321,7 @@ def onboarding_complete():
         user = get_user_by_id(db, uuid.UUID(g.user["id"]))
         if not user.role:
             raise AppError("Set your role before completing onboarding.", 400)
-        if not user.taste_preferences:
-            raise AppError("Set your preferences before completing onboarding.", 400)
+        # No taste needed any more (B43, testing fix #14): sign up has no taste step.
         user = update_user_fields(db, user, onboarding_complete=True)
         return user_to_dict(db, user, viewer_id=user.id), 200
     finally:

@@ -32,6 +32,9 @@ class User(Base):
     # "Primary interest" categorization (artist|collector|enthusiast) shown in onboarding —
     # NOT an authorization role. Admin access is is_admin below; never gate on this.
     role = Column(String(32), nullable=True)
+    # Every answer to "What brings you to Studio 3?", for ranking (BACKEND_CHANGES B44); `role`
+    # is the main one. Null for accounts from before: read as [role].
+    roles = Column(JSONB, nullable=True)
     seller_enabled = Column(Boolean, default=False, nullable=False)
     is_admin = Column(Boolean, default=False, nullable=False)
     # Stripe Connect (Express) — set once the artist starts onboarding. payouts_enabled is
