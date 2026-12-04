@@ -16,15 +16,26 @@ def update_user_fields(db: Session, user: User, **fields) -> User:
     # one overwrites the old: its small versions are made again (B40).
     from src.shared.storage.image_sizes import forget_url
 
+    replaced = []
     for field in ("image", "cover_photo_url"):
         if field in fields:
-            for url in {getattr(user, field, None), fields[field]}:
+            old = getattr(user, field, None)
+            for url in {old, fields[field]}:
                 forget_url(db, url)
+            if old and old != fields[field]:
+                replaced.append((old, fields[field]))
     for k, v in fields.items():
         if hasattr(user, k):
             setattr(user, k, v)
     db.commit()
     db.refresh(user)
+    if replaced:
+        # Each upload has its own name now (B42): the photo replaced goes, once the new one is
+        # saved.
+        from src.shared.storage.s3_service import delete_replaced_profile_media
+
+        for old, new in replaced:
+            delete_replaced_profile_media(user.username, old, new)
     return user
 
 
