@@ -327,7 +327,7 @@ def share_client(monkeypatch):
     monkeypatch.setattr(share_routes, "SessionLocal", lambda: FakeDb())
     monkeypatch.setattr("src.modules.posts.posts_dao.get_post", lambda db, pid: posts.get(pid))
     monkeypatch.setattr(
-        share_routes, "get_user_by_id", lambda db, uid: SimpleNamespace(name="Mara Ellis")
+        share_routes, "get_user_by_id", lambda db, uid: SimpleNamespace(name="Mara Ellis", deleted_at=None, profile_visibility="public")
     )
     return app.test_client(), posts
 

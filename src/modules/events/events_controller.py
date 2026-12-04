@@ -562,9 +562,39 @@ def _filter_args() -> events_dao.EventFilter:
     return events_dao.EventFilter(start=start, end=end, city=request.args.get("city"), q=q)
 
 
+def _location_args() -> tuple[Optional[float], Optional[float]]:
+    """`?lat=&lng=`: where the viewer is, for Home (B47). Both or neither."""
+    raw_lat, raw_lng = request.args.get("lat"), request.args.get("lng")
+    if raw_lat is None and raw_lng is None:
+        return None, None
+    if raw_lat is None or raw_lng is None:
+        raise AppError("lat and lng go together.", 400)
+    try:
+        lat, lng = float(raw_lat), float(raw_lng)
+    except ValueError:
+        raise AppError("lat and lng must be numbers.", 400) from None
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        raise AppError("lat and lng are out of range.", 400)
+    return lat, lng
+
+
+def _home(db, viewer_id, *, where, limit: int) -> list[Event]:
+    """Home (B47): everything coming up in the range, place and search, in the order that
+    fits this viewer; nothing from an account blocked either way."""
+    from src.modules.social import block_dao
+
+    lat, lng = _location_args()
+    return event_discovery.home_events(
+        db, viewer_id, where=where, limit=limit, lat=lat, lng=lng,
+        hidden=block_dao.blocked_user_ids(db, viewer_id),
+    )
+
+
 def browse():
-    """The events tab: the team's Featured pick, what's on today, from people you follow, and
-    everything upcoming, narrowed by `?from=&to=&city=&q=` (B23). `?limit=` sizes upcoming."""
+    """The events tab: the team's Featured pick, Home (everything coming up, ranked for the
+    viewer: B47), what's on today, from people you follow, and everything upcoming by date,
+    narrowed by `?from=&to=&city=&q=` (B23). `?limit=` sizes Home and upcoming; `?lat=&lng=`
+    is where the viewer is, for Home (else the location on their account)."""
     db = SessionLocal()
     try:
         viewer_id = _viewer_id()
@@ -576,11 +606,21 @@ def browse():
             events_dao.list_from_following(db, viewer_id, where=where) if viewer_id else []
         )
         featured = events_dao.featured(db, where=where)
+        home = _home(db, viewer_id, where=where, limit=limit)
+        # An event is in several sections; its card is built once.
+        cards: dict = {}
+
+        def card(e: Event) -> dict:
+            if e.id not in cards:
+                cards[e.id] = event_card(db, e, viewer_id)
+            return cards[e.id]
+
         return {
-            "featured": event_card(db, featured, viewer_id) if featured else None,
-            "today": [event_card(db, e, viewer_id) for e in today],
-            "following": [event_card(db, e, viewer_id) for e in following],
-            "upcoming": [event_card(db, e, viewer_id) for e in upcoming],
+            "featured": card(featured) if featured else None,
+            "home": [card(e) for e in home],
+            "today": [card(e) for e in today],
+            "following": [card(e) for e in following],
+            "upcoming": [card(e) for e in upcoming],
             "categories": events_dao.category_summaries(db, where=where),
         }, 200
     finally:
@@ -630,6 +670,9 @@ def list_events():
             events = events_dao.list_going(db, viewer_id, limit=limit)
         elif scope == "today":
             events = events_dao.list_today(db, limit=limit, where=where)
+        elif scope == "home":
+            # Home's See all (B47): the same order as the tab's Home section.
+            events = _home(db, viewer_id, where=where, limit=limit)
         else:
             events = events_dao.list_upcoming(
                 db, category=category, limit=limit, offset=offset, where=where

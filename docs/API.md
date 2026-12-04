@@ -882,8 +882,8 @@ Every auction at an event shares the event's clock, so one countdown describes t
 
 | Method | URL | Notes |
 |--------|-----|-------|
-| GET | `/api/events/browse` | The whole tab in one call: `today`, `following`, `upcoming`, `categories`. |
-| GET | `/api/events?scope=` | `upcoming` (default, accepts `category`, `limit`, `offset`), `today`, `following`, `saved`. The last two need a signed-in viewer (`401`). |
+| GET | `/api/events/browse` | The whole tab in one call: `featured`, `home`, `today`, `following`, `upcoming`, `categories`. `?from=&to=&city=&q=` narrow it, `?limit=` sizes `home` and `upcoming`, `?lat=&lng=` (together) is where the viewer is, for `home`. |
+| GET | `/api/events?scope=` | `upcoming` (default, accepts `category`, `limit`, `offset`), `today`, `home` (same order as browse's `home`, same args), `following`, `saved`. The last two need a signed-in viewer (`401`). |
 | GET | `/api/events/:id` | Detail: adds `description`, `cohosts`, `artists`, `lineup`, `saveCount`, `isHost`. A draft answers `404` to anyone but its host. |
 | POST | `/api/events/:id/save` | `{ saved: true|false }` → `{ saved, saveCount }`. |
 
@@ -894,6 +894,14 @@ the events someone browsing right now is most likely to want.
 The `following` scope includes events a followed artist is **billed on**, not just ones they
 host — an artist showing at someone else's gallery is usually the reason to care. Only
 accepted follows count.
+
+`home` (B47) is everything coming up in the order that fits the viewer, each signal outranking
+all the weaker ones together: someone they follow is on it (host, lineup or an artist with work
+on its bill); a medium they saved (sign-up or a saved piece) matches its work or its artists;
+it fits "What brings you" (collectors: auctions, markets, pop-ups or work for sale or bid;
+artists: exhibitions, gallery walks, studio visits, workshops, talks, demos); it is within 80 km
+(`?lat=&lng=`, else the account's location). Ties soonest first. Signed out or with none of
+these: by the event's own day, then nearest, then soonest. Blocked accounts' events never show.
 
 Categories: `workshop` · `gallery_walk` · `exhibition` · `talks_panels` ·
 `demos_performances` · `studio_visit` · `popup` · `market` · `auction` · `other`.

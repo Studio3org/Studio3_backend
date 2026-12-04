@@ -1,5 +1,6 @@
 """Events outside the Events tab (BACKEND_CHANGES B27): the one event card in the home feed,
-Explore's Upcoming shows, and a host's upcoming show on their profile.
+Explore's Upcoming shows, and a host's upcoming show on their profile; and the Events tab's
+Home order (B47).
 
 Every query here starts from what a public listing may show — published and not yet ended —
 so a draft, a cancelled event or one that is over can never reach a feed, a shelf or a
@@ -14,9 +15,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.modules.pieces import piece_state
-from src.shared.models.event import EVENT_PUBLISHED, VISIBILITY_PUBLIC, Event, EventPiece
+from src.shared.models.event import (
+    APPROVAL_APPROVED,
+    EVENT_PUBLISHED,
+    INVITE_ACCEPTED,
+    SELLING_MODES,
+    VISIBILITY_PUBLIC,
+    Event,
+    EventParticipant,
+    EventPiece,
+)
 from src.shared.models.piece import Piece
-from src.shared.models.social import Follow
+from src.shared.models.social import Follow, Save
 from src.shared.models.user import User
 
 # The home feed's event: one starting in the next two weeks (`NoteMain`, `HandoffBrowse`).
@@ -185,3 +195,218 @@ def upcoming_shows(
         if pieces:
             shows.append((event, pieces))
     return shows
+
+
+# --- the Events tab's Home (BACKEND_CHANGES B47) --------------------------------------------------
+#
+# The tab opens on Home (testing fix #21): everything coming up, in the order that fits this
+# viewer. What counts, strongest first (each outranks all the weaker ones together):
+#   - someone they follow is on it: the host, a co-host or artist in the lineup, or an artist
+#     with work on its bill (`followed or featured artists`);
+#   - it shows a medium they saved: picked at sign-up or on a piece they saved, against the
+#     mediums of the work on its bill and of its artists' profiles;
+#   - it fits what brought them ("What brings you", B44): collectors, sales and auctions (an
+#     auction, market or pop-up, or work for sale or bid on its bill); artists, openings and
+#     community (exhibitions, gallery walks, studio visits, workshops, talks, demos);
+#   - it is near them (within NEAR_KM).
+# Ties, soonest first. With nothing to go on (signed out, or none of the above), by day, then
+# nearest, then soonest. Blocked accounts' events never show.
+
+W_FOLLOWED = 8
+W_MEDIUM = 4
+W_ROLE = 2
+W_NEAR = 1
+
+# How many of the soonest upcoming events Home ranks.
+HOME_CANDIDATES = 200
+# Saved pieces looked at for mediums, newest first.
+SAVED_LOOKBACK = 50
+
+SALES_CATEGORIES = frozenset({"auction", "market", "popup"})
+COMMUNITY_CATEGORIES = frozenset(
+    {"exhibition", "gallery_walk", "studio_visit", "workshop", "talks_panels", "demos_performances"}
+)
+
+
+class HomeSignals:
+    """What Home knows about the viewer."""
+
+    def __init__(self, followed=(), mediums=(), roles=(), lat=None, lng=None):
+        self.followed = set(followed)
+        self.mediums = {m.strip().lower() for m in mediums if isinstance(m, str) and m.strip()}
+        self.roles = {r for r in roles if r in ("collector", "artist")}
+        self.lat, self.lng = lat, lng
+
+    @property
+    def has_history(self) -> bool:
+        return bool(self.followed or self.mediums or self.roles)
+
+    @property
+    def located(self) -> bool:
+        return self.lat is not None and self.lng is not None
+
+
+class EventFacts:
+    """What Home knows about one event: who is on it, its mediums, whether it sells."""
+
+    def __init__(self, people=(), mediums=(), selling=False):
+        self.people = set(people)
+        self.mediums = {m.strip().lower() for m in mediums if isinstance(m, str) and m.strip()}
+        self.selling = selling
+
+
+def _distance_to(event: Event, signals: HomeSignals) -> Optional[float]:
+    if not signals.located or event.latitude is None or event.longitude is None:
+        return None
+    return distance_km(signals.lat, signals.lng, event.latitude, event.longitude)
+
+
+def _local_day(event: Event):
+    """The day the event starts on where it happens (its own zone), else in UTC."""
+    starts = event.starts_at
+    zone = getattr(event, "timezone", None)
+    if zone:
+        try:
+            from zoneinfo import ZoneInfo
+
+            return starts.astimezone(ZoneInfo(zone)).date()
+        except Exception:  # an unknown zone name: UTC
+            pass
+    return starts.astimezone(timezone.utc).date()
+
+
+def home_score(event: Event, facts: EventFacts, signals: HomeSignals) -> int:
+    score = 0
+    if signals.followed and (facts.people & signals.followed):
+        score += W_FOLLOWED
+    if signals.mediums and (facts.mediums & signals.mediums):
+        score += W_MEDIUM
+    category = (event.category or "").lower()
+    if "collector" in signals.roles and (facts.selling or category in SALES_CATEGORIES):
+        score += W_ROLE
+    elif "artist" in signals.roles and category in COMMUNITY_CATEGORIES:
+        score += W_ROLE
+    distance = _distance_to(event, signals)
+    if distance is not None and distance <= NEAR_KM:
+        score += W_NEAR
+    return score
+
+
+def rank_home_events(events: Iterable[Event], facts: dict, signals: HomeSignals) -> list[Event]:
+    """Home's order (see above). [facts] by event id; a missing one counts as nothing known."""
+    events = list(events)
+    if not signals.has_history:
+        def by_date(e: Event):
+            d = _distance_to(e, signals)
+            return (_local_day(e), math.inf if d is None else d, e.starts_at, str(e.id))
+
+        return sorted(events, key=by_date)
+
+    def by_fit(e: Event):
+        return (-home_score(e, facts.get(e.id) or EventFacts(), signals), e.starts_at, str(e.id))
+
+    return sorted(events, key=by_fit)
+
+
+def home_signals(
+    db: Session, viewer_id: Optional[uuid.UUID], *, lat=None, lng=None
+) -> HomeSignals:
+    """The viewer's follows, saved mediums and "What brings you" answers. The location is the
+    one the app sent, else the one on their account."""
+    if viewer_id is None:
+        return HomeSignals(lat=lat, lng=lng)
+    viewer = db.get(User, viewer_id)
+    if viewer is None:
+        return HomeSignals(lat=lat, lng=lng)
+    followed = db.execute(
+        select(Follow.following_id).where(
+            Follow.follower_id == viewer_id, Follow.status == "accepted"
+        )
+    ).scalars().all()
+    mediums = list((viewer.taste_preferences or {}).get("mediums") or [])
+    saved = select(Save.target_id).where(
+        Save.user_id == viewer_id, Save.target_type == "piece"
+    ).order_by(Save.created_at.desc()).limit(SAVED_LOOKBACK)
+    for medium, more in db.execute(
+        select(Piece.medium, Piece.mediums).where(Piece.id.in_(saved))
+    ).all():
+        mediums.append(medium)
+        mediums.extend(more or [])
+    roles = viewer.roles if isinstance(viewer.roles, list) else [viewer.role]
+    if lat is None or lng is None:
+        lat, lng = viewer.latitude, viewer.longitude
+    return HomeSignals(followed=followed, mediums=mediums, roles=roles or [], lat=lat, lng=lng)
+
+
+def home_facts(db: Session, events: list[Event]) -> dict:
+    """Facts for [events], in four queries whatever their number."""
+    ids = [e.id for e in events]
+    if not ids:
+        return {}
+    people = {e.id: {e.host_id} for e in events}
+    for event_id, user_id in db.execute(
+        select(EventParticipant.event_id, EventParticipant.user_id).where(
+            EventParticipant.event_id.in_(ids), EventParticipant.status == INVITE_ACCEPTED
+        )
+    ).all():
+        people[event_id].add(user_id)
+    mediums: dict = {i: set() for i in ids}
+    selling: set = set()
+    for event_id, mode, ended, artist_id, medium, more in db.execute(
+        select(
+            EventPiece.event_id, EventPiece.mode, EventPiece.listing_ended,
+            Piece.user_id, Piece.medium, Piece.mediums,
+        )
+        .join(Piece, Piece.id == EventPiece.piece_id)
+        .where(
+            EventPiece.event_id.in_(ids),
+            EventPiece.approval_status == APPROVAL_APPROVED,
+            Piece.deleted_at.is_(None),
+            Piece.status.in_(piece_state.PUBLIC_STATUSES),
+        )
+    ).all():
+        people[event_id].add(artist_id)
+        mediums[event_id].update([medium, *(more or [])])
+        if mode in SELLING_MODES and not ended:
+            selling.add(event_id)
+    everyone = set().union(*people.values())
+    profile_mediums = dict(
+        db.execute(select(User.id, User.profile_mediums).where(User.id.in_(everyone))).all()
+    )
+    for event_id, who in people.items():
+        for user_id in who:
+            found = profile_mediums.get(user_id)
+            if isinstance(found, list):
+                mediums[event_id].update(found)
+    return {
+        i: EventFacts(people=people[i], mediums=mediums[i], selling=i in selling) for i in ids
+    }
+
+
+def home_events(
+    db: Session,
+    viewer_id: Optional[uuid.UUID],
+    *,
+    where=None,
+    limit: int = 20,
+    lat=None,
+    lng=None,
+    hidden: Optional[set] = None,
+) -> list[Event]:
+    """Home for this viewer: the soonest HOME_CANDIDATES upcoming events in the asked range,
+    place and search ([where], an `events_dao.EventFilter`), ranked, first [limit]."""
+    stmt = _upcoming(_now())
+    if where is not None:
+        stmt = where.apply(stmt)
+    if hidden:
+        stmt = stmt.where(Event.host_id.notin_(hidden))
+    candidates = list(
+        db.execute(
+            stmt.order_by(Event.starts_at.asc(), Event.id.asc()).limit(HOME_CANDIDATES)
+        ).scalars()
+    )
+    if not candidates:
+        return []
+    signals = home_signals(db, viewer_id, lat=lat, lng=lng)
+    facts = home_facts(db, candidates) if signals.has_history else {}
+    return rank_home_events(candidates, facts, signals)[: max(1, min(limit, 50))]
