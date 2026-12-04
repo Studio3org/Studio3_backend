@@ -134,6 +134,8 @@ def user_to_dict(
                 "lastUsernameChangeAt": user.last_username_change_at.isoformat() if user.last_username_change_at else None,
                 "canChangeUsername": can_change_username(user),
                 "tastePreferences": user.taste_preferences,
+                # Every answer to "What brings you" (B44); [role] for accounts from before.
+                "roles": list(user.roles) if user.roles is not None else ([user.role] if user.role else []),
                 "savedPieces": saved_pieces,
                 "bannerTargetType": user.banner_target_type,
                 "bannerTargetId": str(user.banner_target_id) if user.banner_target_id else None,
