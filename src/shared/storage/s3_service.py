@@ -13,7 +13,7 @@ from src.shared.models.post import Post
 from src.shared.models.user import User
 from src.shared.storage.local_storage import local_media_enabled, signed_upload_query
 from src.shared.storage.s3_client import get_public_base_url, get_s3_client, get_bucket, s3_configured
-from src.shared.storage.s3_paths import build_media_key, public_url
+from src.shared.storage.s3_paths import build_media_key, public_url, replaceable_profile_key
 from src.shared.utils.app_error import AppError
 
 IMAGE_MAX_BYTES = 20 * 1024 * 1024
@@ -111,6 +111,37 @@ def presign_put(
             503,
         ) from exc
     return {"presignedPutUrl": presigned, "url": url, "key": key, "devMode": False}
+
+
+def _key_for_url(url: str | None) -> str | None:
+    """The storage key behind one of our media URLs (query left off), or None."""
+    if not url:
+        return None
+    try:
+        base = _effective_base_url().rstrip("/")
+    except RuntimeError:  # outside a request
+        base = get_public_base_url().rstrip("/")
+    if not base or not url.startswith(f"{base}/"):
+        return None
+    return url[len(base) + 1:].split("?", 1)[0].split("#", 1)[0]
+
+
+def delete_replaced_profile_media(username: str, old_url: str | None, new_url: str | None) -> None:
+    """A profile photo or cover was replaced (BACKEND_CHANGES B42): delete the old file, if it
+    was named per upload and is the user's own. Never raises: the profile is already saved."""
+    from src.shared.storage.local_storage import delete_local_file
+    from src.shared.utils.logger import get_logger
+
+    try:
+        old_key, new_key = _key_for_url(old_url), _key_for_url(new_url)
+        if old_key is None or old_key == new_key or not replaceable_profile_key(username, old_key):
+            return
+        if s3_configured():
+            get_s3_client().delete_object(Bucket=get_bucket(), Key=old_key)
+        elif local_media_enabled():
+            delete_local_file(old_key)
+    except Exception:
+        get_logger(__name__).warning("Couldn't delete the replaced profile media %s", old_url)
 
 
 def validate_user_media_url(username: str, media_url: str) -> None:

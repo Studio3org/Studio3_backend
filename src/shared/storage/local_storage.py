@@ -76,6 +76,12 @@ def save_local_file(key: str, data: bytes) -> None:
     path.write_bytes(data)
 
 
+def delete_local_file(key: str) -> None:
+    path = _resolve(key)
+    if path.is_file():
+        path.unlink()
+
+
 def read_local_file(key: str) -> Optional[bytes]:
     path = _resolve(key)
     if not path.is_file():

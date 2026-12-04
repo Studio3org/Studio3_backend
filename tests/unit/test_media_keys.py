@@ -4,20 +4,37 @@ A key is not just a filename: anything that can exist more than once per user ne
 id in the path. Event covers did not have one, and the resulting collision was invisible —
 the upload succeeded, the URL resolved, and it served the wrong image.
 """
+import re
+
 import pytest
 
-from src.shared.storage.s3_paths import PURPOSE_DIRS, build_media_key
+from src.shared.storage.s3_paths import PURPOSE_DIRS, build_media_key, replaceable_profile_key
 
 JPEG = "image/jpeg"
 
 
-def test_a_profile_image_is_one_fixed_object_per_user():
-    """Replacing an avatar should replace it, not accumulate orphans."""
+def test_each_profile_photo_and_cover_upload_gets_its_own_name():
+    """B42 (testing fix #9): one fixed name per user made a second cover come back with the
+    first one's URL, and every cache kept showing the first. The replaced one is deleted when
+    the profile saves the new one, so they don't pile up."""
     first = build_media_key("sahil", "profile", JPEG)
     second = build_media_key("sahil", "profile", JPEG)
 
-    assert first == second == "sahil/profile/avatar.jpg"
-    assert build_media_key("sahil", "cover", JPEG) == "sahil/cover/banner.jpg"
+    assert first != second
+    assert re.fullmatch(r"sahil/profile/avatar-[0-9a-f]{12}\.jpg", first)
+    assert re.fullmatch(r"sahil/cover/banner-[0-9a-f]{12}\.jpg", build_media_key("sahil", "cover", JPEG))
+    assert all(replaceable_profile_key("sahil", k) for k in (first, second))
+
+
+def test_only_a_users_own_per_upload_photo_may_be_deleted_when_replaced():
+    assert replaceable_profile_key("sahil", "sahil/cover/banner-0123456789ab.png")
+    # The fixed names from before: old events may show a banner as their cover.
+    assert not replaceable_profile_key("sahil", "sahil/profile/avatar.jpg")
+    assert not replaceable_profile_key("sahil", "sahil/cover/banner.jpg")
+    # Someone else's, a piece, or nothing at all.
+    assert not replaceable_profile_key("sahil", "amara/cover/banner-0123456789ab.png")
+    assert not replaceable_profile_key("sahil", "sahil/pieces/p1/original.jpg")
+    assert not replaceable_profile_key("sahil", None)
 
 
 def test_an_event_cover_gets_its_own_object():
