@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from src.shared.models.event import (
     EVENT_CATEGORIES,
     EVENT_PUBLISHED,
+    INVITE_ACCEPTED,
     VISIBILITY_PUBLIC,
     ROLE_ARTIST,
     ROLE_COHOST,
@@ -441,6 +442,29 @@ def list_for_host(
     if viewer_id != host_id:
         stmt = stmt.where(Event.status == EVENT_PUBLISHED, Event.visibility == VISIBILITY_PUBLIC)
     return list(db.execute(stmt.order_by(Event.starts_at.desc())).scalars())
+
+
+def list_hosting(db: Session, viewer_id: uuid.UUID) -> list[Event]:
+    """My events (BACKEND_CHANGES B41): the events the viewer hosts and the ones they co-host,
+    drafts included, newest first.
+
+    Co-hosts count once they accept (ticketing spec: co-hosts "can edit the event and scan
+    tickets" and "must accept an invite"), so an accepted co-host already edits these drafts.
+    Not invites still open or declined, and not featured artists: they can't edit. One query,
+    so an event the viewer both hosts and is listed on comes back once.
+    """
+    cohosting = select(EventParticipant.event_id).where(
+        EventParticipant.user_id == viewer_id,
+        EventParticipant.role == ROLE_COHOST,
+        EventParticipant.status == INVITE_ACCEPTED,
+    )
+    return list(
+        db.execute(
+            select(Event)
+            .where(or_(Event.host_id == viewer_id, Event.id.in_(cohosting)))
+            .order_by(Event.starts_at.desc())
+        ).scalars()
+    )
 
 
 def list_going(db: Session, viewer_id: uuid.UUID, *, limit: int = DEFAULT_LIMIT) -> list[Event]:

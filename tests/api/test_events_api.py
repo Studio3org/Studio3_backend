@@ -367,6 +367,46 @@ def test_hosting_scope_lists_only_the_viewers_own_events_drafts_included(db, cli
     assert response.get_json()["data"]["events"][0]["id"] == str(draft.id)
 
 
+def test_hosting_scope_adds_events_the_viewer_cohosts_once_accepted(db, client, auth_headers):
+    """B41: My events lists the events a person co-hosts too, drafts included, but only once
+    they accept, and never for a featured artist."""
+    from tests.factories import make_event_participant
+
+    me, other = make_user(db, seller=True), make_user(db, seller=True)
+    own = make_event(db, me, title="My own show", status="published")
+    cohosted_draft = make_event(db, other, title="Co-hosted draft", status="draft",
+                                starts_in=timedelta(days=20))
+    make_event_participant(db, cohosted_draft, me, role="cohost")
+    invited = make_event(db, other, title="Invited, not answered", status="published")
+    declined = make_event(db, other, title="Declined", status="published")
+    for event, status in ((invited, "invited"), (declined, "declined")):
+        row = make_event_participant(db, event, me, role="cohost")
+        row.status = status
+    db.commit()
+    make_event_participant(db, make_event(db, other, title="Featured only", status="published"),
+                           me, role="artist")
+    # Listed as a co-host on their own event: still once.
+    make_event_participant(db, own, me, role="cohost")
+
+    response = client.get("/api/events?scope=hosting", headers=auth_headers(me))
+
+    assert response.status_code == 200
+    events = response.get_json()["data"]["events"]
+    assert [e["title"] for e in events] == ["Co-hosted draft", "My own show"], "newest first, once each"
+    by_title = {e["title"]: e for e in events}
+    assert (by_title["Co-hosted draft"]["isHost"], by_title["Co-hosted draft"]["viewerCanEdit"]) == (False, True)
+    assert (by_title["My own show"]["isHost"], by_title["My own show"]["viewerCanEdit"]) == (True, True)
+
+    # The host's own list is as it was: their events only, the co-host's credit aside.
+    theirs = client.get("/api/events?scope=hosting", headers=auth_headers(other)).get_json()["data"]
+    assert sorted(e["title"] for e in theirs["events"]) == sorted(
+        ["Co-hosted draft", "Invited, not answered", "Declined", "Featured only"])
+    assert all(e["isHost"] for e in theirs["events"])
+    # A profile's public list (list_for_host) doesn't pick up co-hosted events.
+    profile = client.get(f"/api/users/{me.username}/events").get_json()["data"]
+    assert [e["title"] for e in profile["events"]] == ["My own show"]
+
+
 def test_going_scope_lists_events_the_viewer_rsvpd_to(db, client, auth_headers):
     host, collector = make_user(db, seller=True), make_user(db)
     going = make_event(db, host, title="RSVP'd show", status="published")

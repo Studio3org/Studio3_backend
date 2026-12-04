@@ -11,10 +11,19 @@ def success_response(
     data: Any = None,
     status_code: int = 200,
 ):
-    """Return JSON: { success: true, message, data? }."""
+    """Return JSON: { success: true, message, data?, imageSizes? }.
+
+    imageSizes (BACKEND_CHANGES B40): the 480 and 1080 wide versions of the photos in `data`
+    that have them, by the original's URL. Left out when there are none."""
     body = {"success": True, "message": message}
     if data is not None:
         body["data"] = data
+        if 200 <= status_code < 300:
+            from src.shared.storage.image_sizes import sizes_for_response
+
+            sizes = sizes_for_response(data)
+            if sizes:
+                body["imageSizes"] = sizes
     return jsonify(body), status_code
 
 
