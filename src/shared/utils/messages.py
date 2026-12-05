@@ -7,6 +7,8 @@ FORBIDDEN = "Forbidden."
 # Shown to people as is: "code", never "OTP" (BACKEND_CHANGES B48, testing fix #23).
 OTP_SENT = "Code sent."
 OTP_VERIFICATION_FAILED = "Invalid or expired code."
+CODE_VERIFIED = "Code verified."
+CODE_SERVICE_UNAVAILABLE = "Sign-in codes are unavailable for a moment. Please try again shortly."
 EMAIL_REQUIRED = "Email is required."
 USERNAME_REQUIRED = "Username is required."
 NAME_REQUIRED = "Name is required."

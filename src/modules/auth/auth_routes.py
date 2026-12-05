@@ -4,6 +4,7 @@ from flask import Blueprint
 from src.shared.utils.api_response import success_response, apply_cookie_ops
 from src.shared.utils.messages import (
     OTP_SENT,
+    CODE_VERIFIED,
     LOGIN_SUCCESS,
     LOGOUT_SUCCESS,
     LOGOUT_ALL_SUCCESS,
@@ -51,7 +52,7 @@ def otp_resend():
 @auth_bp.post("/otp/verify")
 def otp_verify():
     data, status, cookie_ops = auth_controller.otp_verify()
-    return _respond("OTP verified.", data, status, cookie_ops)
+    return _respond(CODE_VERIFIED, data, status, cookie_ops)
 
 
 @auth_bp.post("/register")

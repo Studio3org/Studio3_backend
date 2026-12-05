@@ -8,6 +8,7 @@ from redis.exceptions import RedisError
 
 from src.shared.config.redis_client import get_redis_client
 from src.shared.utils.app_error import AppError
+from src.shared.utils.messages import CODE_SERVICE_UNAVAILABLE
 
 OTP_TTL = 60 * 5  # 5 min
 LOCK_TTL = 30  # 30 s
@@ -21,7 +22,8 @@ MAX_ATTEMPTS = 5
 FAILS_PER_HOUR = 30
 FAILS_WINDOW = 60 * 60
 
-OTP_SERVICE_UNAVAILABLE = "OTP service is temporarily unavailable. Please try again in a moment."
+# Shown to people as is (B48): it says code, the word people use.
+OTP_SERVICE_UNAVAILABLE = CODE_SERVICE_UNAVAILABLE
 
 
 def _guard_redis(fn):

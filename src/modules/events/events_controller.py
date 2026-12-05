@@ -114,6 +114,7 @@ def create():
             longitude=body.get("longitude"),
             capacity=body.get("capacity"),
             faqs=body.get("faqs"),
+            city=body.get("city"),
         )
         changed = _apply_ticketing_fields(db, event, body)
         if "auctionEndsAt" in body:
@@ -158,7 +159,9 @@ def patch(event_id: str):
             event.venue_name = (body.get("venueName") or "").strip() or None
         if "address" in body:
             event.address = (body.get("address") or "").strip() or None
-            event.city = events_dao.city_from_address(event.address)
+        if "address" in body or "city" in body:
+            # The town the app read from the place search (B52); else read from the address.
+            event.city = events_dao.event_city(body.get("city"), event.address)
         if coordinates is not None:
             event.latitude, event.longitude = coordinates
             # The location decides the zone (B28); what the phone sent is only a fallback.

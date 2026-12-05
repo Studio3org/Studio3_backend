@@ -68,6 +68,7 @@ def create_event(
     longitude: Optional[float] = None,
     capacity: Optional[int] = None,
     faqs=None,
+    city: Optional[str] = None,
     commit: bool = True,
 ) -> Event:
     """Create an event in draft. Publishing is a separate, deliberate step.
@@ -90,7 +91,7 @@ def create_event(
         timezone=_zone(latitude, longitude) or tz,
         venue_name=(venue_name or "").strip() or None,
         address=(address or "").strip() or None,
-        city=city_from_address(address),
+        city=event_city(city, address),
         latitude=latitude,
         longitude=longitude,
         capacity=_clean_capacity(capacity),
@@ -111,11 +112,27 @@ def _zone(latitude, longitude) -> Optional[str]:
     return zone_for(latitude, longitude)
 
 
+def event_city(city, address: Optional[str]) -> Optional[str]:
+    """The event's town for "Near me" (B23): the one the app read from the place search's
+    structured address (B52), else a guess from the address text."""
+    given = city.strip()[:120] if isinstance(city, str) else ""
+    return given or city_from_address(address)
+
+
+# Country names a typed or Google-style address ends with ("..., Dallas, TX 75201, USA").
+_COUNTRY_TAILS = {"usa", "us", "u.s.", "u.s.a.", "united states", "united states of america"}
+
+
 def city_from_address(address: Optional[str]) -> Optional[str]:
     """The town in an address, for "Near me" (BACKEND_CHANGES B23): the part before the last,
     unless it has a digit in it (a postcode), as the app read it. "12 Elm St, Dallas, TX" is
-    Dallas; "Dallas" alone or "1 Rue X, 75011 Paris" gives nothing rather than a guess."""
+    Dallas; "Dallas" alone or "1 Rue X, 75011 Paris" gives nothing rather than a guess. A
+    trailing "USA" is dropped first. Only a fallback: an OpenStreetMap address ("..., Dallas,
+    Dallas County, Texas, 75207, United States") can't be read this way, so the app sends the
+    town itself (B52, [event_city])."""
     parts = [p.strip() for p in (address or "").split(",") if p.strip()]
+    if parts and parts[-1].lower() in _COUNTRY_TAILS:
+        parts = parts[:-1]
     if len(parts) < 2:
         return None
     city = parts[-2]
