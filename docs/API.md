@@ -747,8 +747,8 @@ under them.
 
 | Method | URL | Notes |
 |--------|-----|-------|
-| POST | `/api/events` | `{ title, startsAt, endsAt, description?, coverMediaUrl?, category?, timezone?, venueName?, address?, latitude?, longitude? }` → `201`, status `draft`. Times are ISO 8601 UTC; `timezone` is the IANA zone the event happens in, kept so its time reads the same to everyone. |
-| PATCH | `/api/events/:id` | Same fields. `409` on a published event's dates — its auctions already take their window from them and have bids against them. |
+| POST | `/api/events` | `{ title, startsAt, endsAt, description?, coverMediaUrl?, category?, timezone?, venueName?, address?, latitude?, longitude? }` → `201`, status `draft`. Times are ISO 8601 UTC; `timezone` is the IANA zone the event happens in, kept so its time reads the same to everyone. `latitude`/`longitude` are the venue's pin (the event page's map and directions): both or neither, numbers, latitude −90 to 90 and longitude −180 to 180; else `400` (B49). |
+| PATCH | `/api/events/:id` | Same fields. The pin is checked as a pair with what is stored for a half not sent; `null` for both clears it (B49). `409` on a published event's dates — its auctions already take their window from them and have bids against them. |
 | PUT | `/api/events/:id/people` | `{ cohostUsernames?, artistUsernames? }`. A role that is sent is replaced wholesale (that is how you remove somebody); a role left out is untouched. The host is never added as their own cohost. |
 | POST | `/api/events/:id/publish` | Publishes and lists the bill. Idempotent. Returns `fixedListings` / `auctionListings` counts. `409` if the event has already ended. |
 | POST | `/api/events/:id/cancel` | `{ reason? }`. Takes down every listing the event created and cancels any auction properly — holds released, bidders told. Returns `cancelledAuctions` / `delisted`. |

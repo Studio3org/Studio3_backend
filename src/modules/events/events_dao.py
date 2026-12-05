@@ -4,6 +4,7 @@ The listing queries all filter on `published`: a draft is a private working copy
 never surface in a feed, a category or a search. That is enforced here rather than at each
 call site, because a single forgotten filter leaks an unfinished event to everybody.
 """
+import math
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -75,6 +76,7 @@ def create_event(
     able to build and rearrange a bill without anything going live under them.
     """
     validate_window(starts_at, ends_at)
+    latitude, longitude = validate_coordinates(latitude, longitude)
     event = Event(
         id=uuid.uuid4(),
         host_id=host.id,
@@ -118,6 +120,24 @@ def city_from_address(address: Optional[str]) -> Optional[str]:
         return None
     city = parts[-2]
     return None if re.search(r"\d", city) else city[:120]
+
+
+def validate_coordinates(latitude, longitude) -> tuple[Optional[float], Optional[float]]:
+    """The venue's pin (B49), as the event page's map and directions use it: both or neither,
+    each a finite number in range. Anything else is refused rather than stored, since a pin
+    in the wrong place sends people to the wrong place (and a string failed the save)."""
+    if latitude is None and longitude is None:
+        return None, None
+    if latitude is None or longitude is None:
+        raise AppError("latitude and longitude go together.", 400)
+    for value in (latitude, longitude):
+        # bool is an int in Python; true/false is never a coordinate.
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise AppError("latitude and longitude must be numbers.", 400)
+    lat, lng = float(latitude), float(longitude)
+    if not (math.isfinite(lat) and math.isfinite(lng) and -90 <= lat <= 90 and -180 <= lng <= 180):
+        raise AppError("latitude and longitude are out of range.", 400)
+    return lat, lng
 
 
 def validate_title(title: Optional[str]) -> str:
