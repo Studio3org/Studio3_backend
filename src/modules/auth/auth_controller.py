@@ -12,6 +12,7 @@ from src.shared.config.database import SessionLocal
 from src.shared.constants import CURRENT_PRIVACY_VERSION, CURRENT_TERMS_VERSION
 from src.shared.utils.app_error import AppError
 from src.shared.utils.messages import (
+    OTP_SENT,
     OTP_VERIFICATION_FAILED,
     EMAIL_REQUIRED,
     LOGIN_IDENTIFIER_REQUIRED,
@@ -204,7 +205,7 @@ def otp_generate():
     purpose = _purpose(body)
     key = _otp_key(purpose, email)
     if not acquire_lock(key):
-        raise AppError("Please wait before requesting another OTP.", 429)
+        raise AppError("Please wait before requesting another code.", 429)
     if not check_resend_limit(key):
         raise AppError("Resend limit exceeded. Try again later.", 429)
     if purpose != PURPOSE_SIGNUP:
@@ -212,14 +213,14 @@ def otp_generate():
         db = SessionLocal()
         try:
             if _live_account(db, email) is None:
-                return {"message": "OTP sent successfully."}, 200, None
+                return {"message": OTP_SENT}, 200, None
         finally:
             db.close()
     otp = generate_otp(6)
     store_otp(key, otp)
     if not send_email(email, _CODE_SUBJECTS[purpose], get_otp_html(otp)):
         raise AppError("Could not send the verification email. Please try again.", 502)
-    return {"message": "OTP sent successfully."}, 200, None
+    return {"message": OTP_SENT}, 200, None
 
 
 def otp_resend():

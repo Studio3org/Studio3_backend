@@ -4,8 +4,9 @@ INTERNAL_SERVER_ERROR = "Something went wrong."
 UNAUTHORIZED = "Unauthorized."
 FORBIDDEN = "Forbidden."
 
-OTP_SENT = "OTP sent successfully."
-OTP_VERIFICATION_FAILED = "Invalid or expired OTP."
+# Shown to people as is: "code", never "OTP" (BACKEND_CHANGES B48, testing fix #23).
+OTP_SENT = "Code sent."
+OTP_VERIFICATION_FAILED = "Invalid or expired code."
 EMAIL_REQUIRED = "Email is required."
 USERNAME_REQUIRED = "Username is required."
 NAME_REQUIRED = "Name is required."
