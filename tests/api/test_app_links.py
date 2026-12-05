@@ -141,6 +141,29 @@ def test_the_host_gets_a_link_per_piece_on_the_bill(db, client, auth_headers):
     assert body["eventUrl"].endswith(f"/share/event/{event.id}")
 
 
+def test_each_code_carries_the_label_facts_but_the_label_needs_no_price(db, client, auth_headers):
+    """B51: the printed label's YEAR, MEDIUM and SIZE come with each code."""
+    host = make_user(db, seller=True)
+    piece = make_piece(
+        db, host, status="draft", year_created=2025, medium="Oil", mediums=["Oil", "Linen canvas"],
+        dimensions={"width": 24, "height": 36, "unit": "in"},
+    )
+    event = make_event(db, host, status="published")
+    client.post(f"/api/events/{event.id}/pieces", json={"pieceId": str(piece.id), "mode": "featured"},
+                headers=auth_headers(host))
+
+    entry = client.get(f"/api/events/{event.id}/qr-codes", headers=auth_headers(host)).get_json()["data"]["pieces"][0]
+
+    assert entry["yearCreated"] == 2025
+    assert (entry["medium"], entry["mediums"]) == ("Oil", ["Oil", "Linen canvas"])
+    assert entry["dimensions"] == {"width": 24, "height": 36, "unit": "in"}
+
+    # The event's own lineup carries them too, for the host page's labels of a saved event.
+    item = client.get(f"/api/events/{event.id}", headers=auth_headers(host)).get_json()["data"]["lineup"][0]
+    assert (item["yearCreated"], item["medium"], item["mediums"]) == (2025, "Oil", ["Oil", "Linen canvas"])
+    assert item["dimensions"] == {"width": 24, "height": 36, "unit": "in"}
+
+
 def test_the_codes_are_not_public(db, client, auth_headers):
     host, stranger = make_user(db, seller=True), make_user(db)
     event = make_event(db, host, status="published")
