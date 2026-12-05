@@ -127,6 +127,12 @@ def patch(event_id: str):
         if event.status in event_state.TERMINAL_STATUSES:
             raise AppError("This event can no longer be edited.", 409)
 
+        # The pin (B49): checked as a pair, with what is stored for the half not sent.
+        coordinates = None
+        if "latitude" in body or "longitude" in body:
+            coordinates = events_dao.validate_coordinates(
+                body.get("latitude", event.latitude), body.get("longitude", event.longitude)
+            )
         if "title" in body:
             event.title = events_dao.validate_title(body.get("title"))
         if "description" in body:
@@ -139,18 +145,15 @@ def patch(event_id: str):
             # Only a fallback: an event with a location keeps the location's zone (B28).
             from src.shared.config.timezones import zone_for
 
-            located = zone_for(body.get("latitude", event.latitude), body.get("longitude", event.longitude))
+            located = zone_for(*(coordinates or (event.latitude, event.longitude)))
             event.timezone = located or body.get("timezone")
         if "venueName" in body:
             event.venue_name = (body.get("venueName") or "").strip() or None
         if "address" in body:
             event.address = (body.get("address") or "").strip() or None
             event.city = events_dao.city_from_address(event.address)
-        if "latitude" in body:
-            event.latitude = body.get("latitude")
-        if "longitude" in body:
-            event.longitude = body.get("longitude")
-        if "latitude" in body or "longitude" in body:
+        if coordinates is not None:
+            event.latitude, event.longitude = coordinates
             # The location decides the zone (B28); what the phone sent is only a fallback.
             from src.shared.config.timezones import zone_for
 
