@@ -738,6 +738,20 @@ An event is a gathering: when, where, who is on the bill, and which work is show
 `isFree` is always `true` today. Registering exists to let someone transact, not to let them
 in. Paid ticketing is deferred, so there are no ticket or price fields at all.
 
+### Times on the event's own clock (B50)
+
+Every event (list cards and the detail) carries, next to `startsAt`/`endsAt` (UTC) and
+`timezone` (IANA, from the location):
+
+- `timezoneAbbr`: the zone's abbreviation at the start, `"CST"` / `"CDT"`, or `"GMT-3"` where
+  the zone has no letters. For an event whose `timezone` is the host's phone abbreviation (no
+  location) it is that abbreviation; `null` when there is no zone.
+- `startsAtUtcOffset` / `endsAtUtcOffset`: minutes from UTC at the start and at the end
+  (`-360` for CST; they differ across a daylight-saving change); `null` without an IANA zone.
+
+Apps show every event time as `startsAt + startsAtUtcOffset` with `timezoneAbbr`, so it reads
+the same wherever the reader is ("Sat, Nov 21 · 8:00 PM CST").
+
 ### Draft, then publish
 
 Creating an event makes a **draft**: private to its host, invisible to every listing, and
@@ -831,7 +845,12 @@ response), alongside taking down the bill.
 ### QR codes and the room
 
 **GET** `/api/events/:id/qr-codes` — host-only. Returns `eventUrl` plus one entry per work on
-the bill with `{ pieceId, title, mode, priceCents, mediaUrl, url }`.
+the bill with `{ pieceId, title, mode, priceCents, mediaUrl, artistName, artistUsername,
+yearCreated, medium, mediums, dimensions, url }`. `yearCreated`, `medium`/`mediums` and
+`dimensions` (as the piece's own JSON has them) are for the printed label's YEAR, MEDIUM and
+SIZE (B51); the label never prints `priceCents`, which can change during the event.
+Each entry in an event's `lineup` (`GET /api/events/:id`) carries the same four facts, so the
+host's event page can print a label for a saved event's piece without fetching it.
 
 The `url` is what the code encodes: **a link, not a token**. Scanning it navigates — it
 admits nobody and proves nothing. That is deliberate, and it is what lets a visitor

@@ -23,7 +23,14 @@ from src.shared.utils.logger import get_logger
 from src.modules.admin import audit_service
 from src.shared.models import audit
 from src.modules.events import ticketing_service
-from src.modules.events import event_discovery, event_state, events_dao, lineup_service, rsvp_service
+from src.modules.events import (
+    event_discovery,
+    event_state,
+    event_time,
+    events_dao,
+    lineup_service,
+    rsvp_service,
+)
 from src.modules.pieces.pieces_dao import get_piece
 from src.modules.user.user_dao import get_user_by_id
 
@@ -823,21 +830,7 @@ def qr_codes(event_id: str):
             piece = db.get(Piece, entry.piece_id)
             if piece is None:
                 continue
-            artist = db.get(User, piece.user_id)
-            entries.append({
-                "pieceId": str(entry.piece_id),
-                "title": piece.title,
-                "mode": entry.mode,
-                "priceCents": entry.price_cents,
-                "mediaUrl": piece.media_url,
-                # A gallery card without the artist's name is missing the point of a
-                # gallery card.
-                "artistName": artist.name if artist else None,
-                "artistUsername": artist.username if artist else None,
-                # What the QR encodes. The /share/ route renders a preview for anyone who
-                # opens it in a browser and hands the app the deep link when it is installed.
-                "url": f"{base}/share/piece/{entry.piece_id}",
-            })
+            entries.append(qr_code_entry(entry, piece, db.get(User, piece.user_id), base))
         return {
             "eventId": str(event.id),
             "eventUrl": f"{base}/share/event/{event.id}",
@@ -845,6 +838,31 @@ def qr_codes(event_id: str):
         }, 200
     finally:
         db.close()
+
+
+def qr_code_entry(entry, piece: Piece, artist: Optional[User], base: str) -> dict:
+    """One work on the QR codes list: what the code links to, and what the printed label says
+    beside it (testing fix #31, B51: year, medium and size; never the price, which can change
+    during the event while a printed label can't)."""
+    return {
+        "pieceId": str(entry.piece_id),
+        "title": piece.title,
+        "mode": entry.mode,
+        # For the host's list only (which piece is on sale or at auction); not on the label.
+        "priceCents": entry.price_cents,
+        "mediaUrl": piece.media_url,
+        # A gallery card without the artist's name is missing the point of a gallery card.
+        "artistName": artist.name if artist else None,
+        "artistUsername": artist.username if artist else None,
+        # The label's YEAR, MEDIUM and SIZE (B51), as the piece's own JSON has them.
+        "yearCreated": piece.year_created,
+        "medium": piece.medium,
+        "mediums": list(piece.mediums or []),
+        "dimensions": piece.dimensions,
+        # What the QR encodes. The /share/ route renders a preview for anyone who opens it in
+        # a browser and hands the app the deep link when it is installed.
+        "url": f"{base}/share/piece/{entry.piece_id}",
+    }
 
 
 def _share_base_url() -> str:
@@ -876,6 +894,8 @@ def event_card(db, event: Event, viewer_id: Optional[uuid.UUID]) -> dict:
         "startsAt": event.starts_at.isoformat() if event.starts_at else None,
         "endsAt": event.ends_at.isoformat() if event.ends_at else None,
         "timezone": event.timezone,
+        # The zone's abbreviation and the offsets, so the apps show the event's own clock (B50).
+        **event_time.zone_fields(event),
         "venueName": event.venue_name,
         "city": event.city,
         "featured": event.featured_at is not None,
@@ -1015,6 +1035,12 @@ def lineup_entry_to_dict(db, entry: EventPiece, viewer_id: Optional[uuid.UUID] =
         "artistUsername": artist.username if artist else None,
         "artistName": artist.name if artist else None,
         "pieceStatus": piece.status if piece else None,
+        # The piece's own facts (B51), so the host's printed QR label can say YEAR, MEDIUM
+        # and SIZE for a saved event without fetching each piece.
+        "yearCreated": piece.year_created if piece else None,
+        "medium": piece.medium if piece else None,
+        "mediums": list(piece.mediums or []) if piece else [],
+        "dimensions": piece.dimensions if piece else None,
     }
     if full or entry.approval_status != "approved":
         # The host's view (spec: "Waiting for [artist]" / "Approved by"), and the artist's own.
