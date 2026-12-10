@@ -447,8 +447,9 @@ It should print `{'apple': True, 'google': True}`.
 
 - **Google Wallet console** (pay.google.com/business/console, profile Studio 3): the service
   account above is a user with Developer access, which is what lets the server issue passes.
-  Until publishing access is approved, add testers' Gmail addresses under **Users** too. Only
-  admins of the profile see Users.
+  Publishing access was approved on 30 Nov 2026, so passes now save for any Google account
+  (before that, only Gmail addresses listed under **Users** could save one). Only admins of
+  the profile see Users.
 - **Firebase** (project `studio-3-916e0`): the Android and iPhone apps are registered as
   `com.studio3.discover`; their config files are in the app repo. The APNs key `VHXGZST7G8` is
   uploaded for both development and production.
