@@ -21,6 +21,7 @@ Responses keep the usual envelope `{success, message, data}`. Errors are `{succe
 | 7a. Auctions v2 (charge at close, 12-hour fix window, second-chance offer) | Done, on `development` (`a655a20`) | Card check and Ship to at the first bid; new increments; no extensions; payment-failed and second-chance screens |
 | 7b. Shipping, insurance and tax in the charge at close | Done, on `development` (`c8b0f19`); runs wherever Convelio is on | Show the automatic charge; keep the auction checkout only as the fallback |
 | 8. Convelio shipping and checkout pricing | Done, on `development` (`5fea30f`); on by default wherever a Convelio key is set | New checkout (speed, delivery type, insurance, live quote, pending quote); listing fields; pickup address screen; shipment tracker; piece-page estimate |
+| Convelio follow-ups (11 Dec): transit times, arrival estimate, damage reports, cancel after booking; instant saves/follows | Uncommitted, migrations `064`/`065` | Transit labels; estimated arrival; Report an issue kind + photos; Settings default "As they happen" |
 
 The shared dev database (Aiven) is at migration `061_auction_auto_checkout`, so a build pointed at it can use everything through Phase 7b.
 
@@ -1188,7 +1189,7 @@ For example: "To sell this piece, add its package weight, package length, pickup
 | Case | Status and message |
 |---|---|
 | The quote is still pending | `409` "This shipping quote is still being priced. We'll let you know when it's ready." |
-| The quote has expired | `409` "This shipping quote has expired. Get a new one." (after 6 hours for now: Convelio's prices change daily, and it hasn't confirmed how long a quote holds) |
+| The quote has expired | `409` "This shipping quote has expired. Get a new one." (after 7 days: `SHIPPING_QUOTE_VALID_HOURS`, 168; Convelio's own quotes hold 30) |
 | The quote was used or failed | `409` "This shipping quote can't be used any more. Get a new one." (a quote is `used` once its order's courier is booked) |
 | The quote is for another address | `409` "That shipping quote is for a different address." |
 | Convelio on, no `quoteId` | `400` "Get a shipping quote for this address first (quoteId)." |
@@ -1230,7 +1231,7 @@ Order responses and the piece's `viewerOrder` carry the shipment:
 
 - **Fields:** `trackingNumber` falls back to the Convelio reference. `status` is the simple state: `label_created`, `picked_up`, `in_transit` or `delivered`. `providerStatus` is Convelio's own (for example `packing_in_progress`, `freight_in_transit`, `out_for_delivery`, `on_hold`, `canceled`).
 - **On a collected piece:** `GET /api/pieces/:id` adds `viewerOrder: {id, side: "buyer" | "seller", status, deliveryType, shipment, pickupAt, arrivalWindow, onTime}` for the buyer and the artist; `null` for everyone else. It's the latest order on the piece that wasn't `cancelled` or `failed`, so a refunded order still shows (as `refunded`).
-- **Not available yet:** `pickupAt`, `arrivalWindow` and `onTime` stay `null`. Convelio arranges pickup with the artist by phone and gives no delivery estimate in its API.
+- **Not available yet:** `pickupAt` and `onTime` stay `null`. Convelio arranges pickup with the artist by phone. `arrivalWindow` is filled once the courier is booked (see "Convelio follow-ups (11 Dec)").
 - **The order moves by itself:**
   - Convelio's `shipment_created`, `picked_up`, `packing_in_progress`, `freight_in_transit` or `out_for_delivery` move a `paid` order to `shipped` (export and import updates don't);
   - `shipment_completed` (delivered) → `awaiting_confirmation` (through `shipped` if needed), and the buyer gets `order_delivered`.
@@ -1255,7 +1256,7 @@ Order responses and the piece's `viewerOrder` carry the shipment:
 - **Settings** (all optional):
   - `CONVELIO_ENABLED`, `CONVELIO_API_KEY` (`CONVELIO_BASE_URL` is optional);
   - `CONVELIO_WEBHOOK_SECRET`, only if Convelio signs production webhooks with a token other than the API key;
-  - `SHIPPING_QUOTE_VALID_HOURS` (6) and `SHIPPING_INSURANCE_DEFAULT` (true);
+  - `SHIPPING_QUOTE_VALID_HOURS` (168) and `SHIPPING_INSURANCE_DEFAULT` (true);
   - `ORDER_AUTO_COMPLETE_DAYS` (7);
   - `SALES_TAX_PROVIDER`: `flat`, the default, until the accountant agrees to `stripe`.
 - **Webhook:** `POST /api/webhooks/convelio`, signature-checked. Each event is stored first, then processed. `scripts/register_convelio_webhooks.py` registers it for all five events.
@@ -1321,6 +1322,66 @@ All of these are checked at the close, so the win message matches. Afterwards on
 - **Same payment path:** the follow-on charge is an ordinary order payment (metadata `kind: auction_balance`), so refunds, payouts and the ledger treat it like any sale.
 
 ---
+
+## Convelio follow-ups and instant saves/follows (11 Dec)
+
+Convelio answered our open questions on 2 Dec; the decisions are D1–D3 below. Everything here is **additive**: no existing field changed shape or meaning, so installed apps keep working.
+
+### What changed for the app
+
+| Where | Field / endpoint | Shape | Notes |
+|---|---|---|---|
+| `GET /api/pieces/:id/shipping-quote` (Convelio on) | `transit` (new) | `{regular_speed: Transit, express: Transit}` | `Transit = {label: "15–25 business days", minBusinessDays: 15, maxBusinessDays: 25}`. Express is 10–12. Show `label` under each speed. |
+| same | `quoteValidHours` (new) | number | 168. |
+| `POST /api/pieces/:id/shipping-quotes`, `GET /api/shipping-quotes/:id` | `transit` (new) | `Transit` for the quote's `speed` | Same shape as above. |
+| Quotes | `expiresAt` | unchanged | Now 7 days after pricing (D1; was 6 hours). Convelio's own quotes hold 30 days. |
+| `GET /api/pieces/:id` → `viewerOrder` | `arrivalWindow` (now filled) | `{from: "YYYY-MM-DD", to: "YYYY-MM-DD", estimate: true, speed, transit}` or `null` | Filled once the courier is booked with Convelio: booking date + the speed's business days (weekends skipped, holidays not). After delivery it is `{from: <delivery date>, to: <same>, estimate: false}`. `null` when nothing is booked, the booking failed or is unknown, or it was cancelled. Say "Estimated arrival" while `estimate` is true. |
+| `POST /api/orders/:id/report-issue` | body `kind` (new, optional) | `"damaged" \| "not_arrived" \| "other"` | Default `other`. |
+| same | body `photoUrls` (new, optional) | array of up to 10 URLs | Upload with `POST /api/media/presign`, **`purpose: "dispute"`** (new), then send the returned `url`s. Only the reporter's own uploads are accepted. **Required when `kind` is `damaged`.** |
+| `GET /api/orders/:id` → `dispute` | `kind`, `photoUrls`, `late` (new) | `late`: `true` if reported more than 48 hours after delivery, `false` within, `null` if there was no delivery on record | A late report is still accepted (D3). |
+| Notification `order_delivered` | `body` / `payload.message` | text | Now ends "Check your artwork and the packaging. If anything is damaged, report it within 48 hours with photos." |
+| Saves and follows (server default; also the default filled into `PATCH /api/user/me/notification-preferences` responses) | `savesAndFollowsMode` | `"instant"` (was `"daily"`) | Unset or unknown values now mean instant: each save or follow pushes as it happens. Anyone who chose `"daily"` keeps it, and the daily summary still runs for them. Make "As they happen" the selected default in Settings. |
+
+New error messages from report-issue (all `400`):
+
+| When | Message |
+|---|---|
+| `kind` not one of the three | `kind must be "damaged", "not_arrived" or "other".` |
+| `photoUrls` not a list of links | `photoUrls must be a list of photo links.` |
+| More than 10 photos | `Add up to 10 photos.` |
+| A link that isn't the reporter's own upload | `Media URL must belong to your account.` |
+| `damaged` with no photos | `Add photos of the damage and of the packaging, inside and out, so we can claim on the insurance.` |
+
+A request with only `reason` (the old app) still succeeds, as kind `other`.
+
+### Report an issue: suggested screen
+
+1. "What happened?" — Damaged / Didn't arrive / Something else (`kind`).
+2. For Damaged: ask for photos of the damage **and** of the packaging inside and out (up to 10). Explain they're needed within 48 hours of delivery for the insurance claim.
+3. The description (`reason`), as today.
+
+### Admin (web) — new and changed
+
+- `POST /api/admin/orders/:id/convelio-cancelled` (new, admin only). Body `{fee: "100"}` in dollars, like `actualShippingCost`; omit or `0` when Convelio cancelled for free. Marks the Convelio booking of a cancelled order as cancelled with Convelio and books the fee once as a shipping cost (the platform absorbs it, D2). Calling it again changes nothing and returns `result.status: "already_done"`. `409` if the order has no booking waiting to be cancelled. Returns the order detail plus `notice` and `result: {status, feeCents}`.
+- `GET /api/admin/disputes` adds `shipments`: the Needs attention list of Convelio bookings, each `{shipment: {...}, convelioCancellation}`. `convelioCancellation` is `null`, or `{state: "needed" | "done", reference, flaggedAt, freeUntil, cancelledAt, feeCents, email: "order@convelio.com"}`. `freeUntil` is booking + 48 hours.
+- Each row of `GET /api/admin/disputes` → `disputes` adds `claim`: `{kind, photoUrls, hoursAfterDelivery, withinWindow, late, convelioReference, nextSteps}`. `nextSteps` is a sentence for ops (e.g. "Email order@convelio.com quoting reference CVO-1, with the buyer's photos … and the sale receipt as proof of value.").
+- `GET /api/admin/orders/:id` adds `claim` (as above) and `convelioCancellation`.
+- The server-rendered console (/admin) shows the same: Needs attention lists bookings to cancel with the reference, the free-until time and a **Cancelled with Convelio** button with a fee box; the order page shows the Convelio reference, the cancellation state, and the dispute's kind, photos, within-48h/late and next steps.
+
+**What happens on cancel:** when a paid order is cancelled (artist cancel, or an admin refund) after its courier was booked, the refund goes through as before, and the shipment is flagged for ops and emailed to `ADMIN_EMAIL`. Convelio only cancels by email: free within 48 hours of booking if nothing has moved, then a €100 minimum fee, or the full cost once a label or pickup is booked. The artist is not warned and not charged (D2).
+
+### Server settings (for awareness)
+
+- `SHIPPING_QUOTE_VALID_HOURS`: 168 (was 6).
+- `SHIPPING_TRANSIT_REGULAR`: `15–25 business days`; `SHIPPING_TRANSIT_EXPRESS`: `10–12 business days`. The text is shown as is; its first and last numbers are the business-day range.
+- `ADMIN_EMAIL`: now also the ops inbox for "cancel this Convelio booking" emails (it was already the first admin's login).
+
+### Checklist
+
+- [ ] Show each speed's `transit.label` on the checkout shipping options.
+- [ ] Show "Estimated arrival {from} – {to}" from `viewerOrder.arrivalWindow` while `estimate` is true; "Delivered {from}" when false.
+- [ ] Report an issue: kind picker, photo upload (`purpose: "dispute"`, up to 10, required for Damaged), 48-hour wording.
+- [ ] Settings: saves and follows default to "As they happen".
 
 ## Reference
 

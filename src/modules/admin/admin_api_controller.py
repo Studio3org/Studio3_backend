@@ -34,6 +34,7 @@ from src.modules.payments import payouts_service
 from src.modules.reports import report_dao
 from src.modules.reports.report_controller import comment_label
 from src.modules.shipments import shipments_dao
+from src.modules.shipping import cancellation
 
 logger = get_logger(__name__)
 
@@ -250,6 +251,22 @@ def retry_payout(order_id: str):
     return {"notice": "Payout released.", **detail}, 200
 
 
+def convelio_cancelled(order_id: str):
+    """Ops confirms Convelio cancelled the booking of a cancelled order. Body: `fee` in
+    dollars, like `actualShippingCost` (0 or absent when it was free). The fee is booked as a
+    shipping cost, once; a second call changes nothing."""
+    oid = _uuid_or_404(order_id, "Order")
+    fee = _cents(_body().get("fee"), "Fee")
+    result = cancellation.mark_cancelled(oid, _admin_id(), fee)
+    if result["status"] == "done":
+        _audit(audit.AUDIT_CONVELIO_CANCELLED, subject_id=oid,
+               detail={"feeCents": result["feeCents"]})
+    detail, _ = get_order(order_id)
+    notice = ("Already marked cancelled with Convelio." if result["status"] == "already_done"
+              else "Marked cancelled with Convelio.")
+    return {"notice": notice, "result": result, **detail}, 200
+
+
 # --- queues ------------------------------------------------------------------------------
 
 def list_disputes():
@@ -262,6 +279,11 @@ def list_disputes():
             ],
             "failedPayouts": [
                 ser.failed_payout_row(r) for r in admin_dao.list_failed_payouts(db)
+            ],
+            # Convelio bookings that failed, are unknown, on hold, or still to cancel.
+            "shipments": [
+                ser.attention_shipment_row(s)
+                for s in admin_dao.list_shipments_needing_attention(db)
             ],
         }, 200
     finally:

@@ -131,6 +131,8 @@ def quote_to_dict(quote: ShippingQuote) -> dict:
         "status": quote.status,
         "pending": quote.status == QUOTE_PROCESSING,
         "speed": quote.shipping_speed,
+        # How long this speed takes: {label, minBusinessDays, maxBusinessDays}.
+        "transit": shipping_config.transit(quote.shipping_speed),
         "deliveryType": quote.delivery_type,
         "insurance": quote.insurance,
         "shippingCents": quote.shipping_cents if priced else None,

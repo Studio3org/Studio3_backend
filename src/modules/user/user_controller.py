@@ -542,9 +542,10 @@ def unregister_device():
 DEFAULT_NOTIFICATION_PREFERENCES = {
     "push": {"follow": True, "like": True, "save": True, "comment": True, "inquiry": True, "message": True, "purchase": True},
     "dailyDigest": {"enabled": False, "time": "09:00"},
-    # Saves and follows: one push a day ("daily", the default) or one each ("instant").
-    # Kept beside `push`, not in it: clients read every `push` value as a boolean.
-    "savesAndFollowsMode": "daily",
+    # Saves and follows: one push each ("instant", the default since 11 Dec) or one a day
+    # ("daily", for whoever chooses it). Kept beside `push`, not in it: clients read every
+    # `push` value as a boolean.
+    "savesAndFollowsMode": "instant",
 }
 
 

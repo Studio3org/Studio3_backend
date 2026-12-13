@@ -11,6 +11,7 @@ from src.shared.models.post import Post
 from src.shared.models.user import User
 from src.shared.models.social import Comment
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.modules.auth.auth_dao import find_user_by_username
 from src.modules.user.user_dao import get_user_by_id
 from src.modules.reports import report_dao
@@ -82,7 +83,7 @@ def report_piece(piece_id: str):
     db = SessionLocal()
     try:
         reporter_id = uuid.UUID(g.user["id"])
-        tid = uuid.UUID(piece_id)
+        tid = parse_uuid(piece_id, "Piece not found.")
         piece = db.get(Piece, tid)
         if not piece or getattr(piece, "deleted_at", None) is not None:
             raise AppError("Piece not found.", 404)
@@ -98,7 +99,7 @@ def report_post(post_id: str):
     db = SessionLocal()
     try:
         reporter_id = uuid.UUID(g.user["id"])
-        tid = uuid.UUID(post_id)
+        tid = parse_uuid(post_id, "Post not found.")
         post = db.get(Post, tid)
         if not post or getattr(post, "deleted_at", None) is not None:
             raise AppError("Post not found.", 404)

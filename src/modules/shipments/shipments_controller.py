@@ -7,6 +7,8 @@ from src.shared.config.database import SessionLocal
 from src.shared.models.piece import Piece
 from src.shared.models.user import User
 from src.shared.utils.app_error import AppError
+from src.shared.utils import messages
+from src.shared.utils.ids import parse_uuid
 from src.shared.utils.logger import get_logger
 from src.modules.orders import orders_dao
 from src.modules.notifications import notifications_dao
@@ -32,7 +34,7 @@ def create(order_id: str):
     admin_id = uuid.UUID(g.user["id"])
     db = SessionLocal()
     try:
-        order = orders_dao.get_order_for_update(db, uuid.UUID(order_id))
+        order = orders_dao.get_order_for_update(db, parse_uuid(order_id, "Order not found."))
         if not order:
             raise AppError("Order not found.", 404)
         shipment = shipments_dao.create_shipment(
@@ -53,7 +55,7 @@ def update(order_id: str):
     body = request.get_json() or {}
     db = SessionLocal()
     try:
-        order = orders_dao.get_order_for_update(db, uuid.UUID(order_id))
+        order = orders_dao.get_order_for_update(db, parse_uuid(order_id, "Order not found."))
         if not order:
             raise AppError("Order not found.", 404)
         previous_status = order.status
@@ -77,7 +79,7 @@ def get(order_id: str):
     db = SessionLocal()
     try:
         user_id = uuid.UUID(g.user["id"])
-        order = orders_dao.get_order(db, uuid.UUID(order_id))
+        order = orders_dao.get_order(db, parse_uuid(order_id, "Order not found."))
         if not order:
             raise AppError("Order not found.", 404)
         viewer = db.get(User, user_id)
@@ -129,9 +131,10 @@ def _notify_delivered(db, order) -> None:
         notifications_dao.create_and_push(
             db, user_id=order.buyer_id, type=ORDER_DELIVERED, actor_id=None, target_type="order",
             target_id=order.id, payload={"pieceTitle": title, "side": "buyer"},
-            title="Your artwork has arrived",
-            # The artist isn't paid until this confirmation, so say so plainly.
-            body="Confirm you received it in good condition to release payment to the artist.",
+            title=messages.ORDER_DELIVERED_TITLE,
+            # The artist isn't paid until this confirmation, so say so plainly; and damage has
+            # to be reported within 48 hours for Convelio's insurance (2 Dec).
+            body=messages.ORDER_DELIVERED_BODY,
         )
     except Exception as e:
         logger.warning("Delivery notification failed for order %s: %s", order.id, e)

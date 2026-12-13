@@ -7,8 +7,8 @@ manually by an admin as either a refund or a payout release (PRD 4.7).
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, String, Text, ForeignKey
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import Column, DateTime, ForeignKey, Numeric, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from src.shared.config.database import Base
 
@@ -20,6 +20,14 @@ def utc_now():
 DISPUTE_OPEN = "open"
 DISPUTE_RESOLVED_REFUND = "resolved_refund"
 DISPUTE_RESOLVED_RELEASE = "resolved_release"
+
+# What the buyer says went wrong (064). `damaged` needs photos: Convelio's insurance asks for
+# the damage and the packaging inside and out (2 Dec).
+DISPUTE_KIND_DAMAGED = "damaged"
+DISPUTE_KIND_NOT_ARRIVED = "not_arrived"
+DISPUTE_KIND_OTHER = "other"
+DISPUTE_KINDS = (DISPUTE_KIND_DAMAGED, DISPUTE_KIND_NOT_ARRIVED, DISPUTE_KIND_OTHER)
+MAX_DISPUTE_PHOTOS = 10
 
 
 class Dispute(Base):
@@ -37,6 +45,11 @@ class Dispute(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
     reason = Column(Text, nullable=False)
+    kind = Column(String(16), nullable=False, default=DISPUTE_KIND_OTHER, server_default=DISPUTE_KIND_OTHER)
+    photo_urls = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    # Hours between delivery and this report; null when there was no delivery on record. Over
+    # 48 is late for Convelio's insurance — still accepted (D3), flagged for ops.
+    reported_hours_after_delivery = Column(Numeric(10, 2), nullable=True)
     status = Column(String(24), default=DISPUTE_OPEN, nullable=False, index=True)
     # Resolution audit (FR-7.5): who resolved it, why, and when.
     resolved_by_admin_id = Column(

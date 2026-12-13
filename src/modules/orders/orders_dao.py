@@ -368,6 +368,7 @@ def order_to_dict(
     Stripe transfer id and failure details are ops information, not something to hand to
     either party.
     """
+    from src.modules.shipping import arrival, damage_claims
     from src.shared.models.dispute import Dispute
     from src.shared.models.payout import Payout
     from src.shared.models.shipment import Shipment
@@ -411,6 +412,9 @@ def order_to_dict(
         # row can say AUCTION rather than SOLD (B34).
         "fromAuction": (order.prepaid_cents or 0) > 0,
         "shipment": shipment_view(shipment),
+        # Same window as the piece's viewerOrder (Convelio follow-ups, 11 Dec), so the order
+        # screen needs no second request for it.
+        "arrivalWindow": arrival.arrival_window(db, order, shipment),
         # Phase 8: insurance is part of shippingCents; the delivery type chosen at checkout.
         "insuranceCents": order.insurance_cents or 0,
         "deliveryType": order.delivery_type,
@@ -419,6 +423,8 @@ def order_to_dict(
             "status": dispute.status,
             "reason": dispute.reason,
             "openedAt": dispute.created_at.isoformat(),
+            # 064: kind, photoUrls, late (reported more than 48 hours after delivery).
+            **damage_claims.buyer_view(dispute),
         } if dispute else None,
         "createdAt": order.created_at.isoformat(),
         "updatedAt": order.updated_at.isoformat(),

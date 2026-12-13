@@ -79,6 +79,14 @@ def retry_payout(order_id):
     return _ok(data.get("notice", "Payout released."), data, status)
 
 
+@admin_api_bp.post("/orders/<order_id>/convelio-cancelled")
+@admin_required
+@async_handler
+def convelio_cancelled(order_id):
+    data, status = ctrl.convelio_cancelled(order_id)
+    return _ok(data.get("notice", "Marked cancelled with Convelio."), data, status)
+
+
 # --- queues ------------------------------------------------------------------------------
 
 @admin_api_bp.get("/disputes")

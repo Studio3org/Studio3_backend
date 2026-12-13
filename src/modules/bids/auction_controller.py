@@ -21,6 +21,7 @@ from src.shared.models.auction import (
     Auction,
 )
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.shared.utils.logger import get_logger
 from src.modules.bids import (
     auction_cancellation,
@@ -37,7 +38,7 @@ logger = get_logger(__name__)
 
 
 def _owned_piece(db, piece_id: str, user_id: uuid.UUID):
-    piece = get_piece(db, uuid.UUID(piece_id))
+    piece = get_piece(db, parse_uuid(piece_id, "Piece not found."))
     if not piece:
         raise AppError("Piece not found.", 404)
     if piece.user_id != user_id:
@@ -240,7 +241,7 @@ def retry_winner_payment(piece_id: str):
     try:
         user_id = uuid.UUID(g.user["id"])
         bidder = get_user_by_id(db, user_id)
-        piece = get_piece(db, uuid.UUID(piece_id))
+        piece = get_piece(db, parse_uuid(piece_id, "Piece not found."))
         if not piece:
             raise AppError("Piece not found.", 404)
 
@@ -322,7 +323,7 @@ def respond_to_offer(piece_id: str, accept: bool):
     try:
         user_id = uuid.UUID(g.user["id"])
         bidder = get_user_by_id(db, user_id)
-        piece = get_piece(db, uuid.UUID(piece_id))
+        piece = get_piece(db, parse_uuid(piece_id, "Piece not found."))
         if not piece:
             raise AppError("Piece not found.", 404)
         auction = auction_dao.get_settling_auction(db, piece.id, lock=True)

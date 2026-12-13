@@ -8,6 +8,7 @@ from sqlalchemy import select
 from src.shared.config.database import SessionLocal
 from src.shared.models.user import User
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.modules.notifications import notifications_dao
 
 
@@ -38,7 +39,7 @@ def mark_read(notification_id: str):
     db = SessionLocal()
     try:
         user_id = uuid.UUID(g.user["id"])
-        ok = notifications_dao.mark_read(db, user_id, uuid.UUID(notification_id))
+        ok = notifications_dao.mark_read(db, user_id, parse_uuid(notification_id, "Notification not found."))
         if not ok:
             raise AppError("Notification not found.", 404)
         return {"read": True}, 200

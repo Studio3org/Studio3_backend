@@ -21,6 +21,11 @@ SHIPMENT_PICKED_UP = "picked_up"
 SHIPMENT_IN_TRANSIT = "in_transit"
 SHIPMENT_DELIVERED = "delivered"
 
+# A paid order cancelled after its Convelio booking (065): the booking still has to be
+# cancelled with Convelio by email (`needed`) until ops marks it `done`.
+PROVIDER_CANCEL_NEEDED = "needed"
+PROVIDER_CANCEL_DONE = "done"
+
 
 class Shipment(Base):
     __tablename__ = "shipments"
@@ -55,6 +60,15 @@ class Shipment(Base):
     booking_error = Column(Text, nullable=True)
     last_event_at = Column(DateTime(timezone=True), nullable=True)
     delivered_at = Column(DateTime(timezone=True), nullable=True)
+    # See PROVIDER_CANCEL_*. Never written by the booking job or the webhook, so neither can
+    # clear it. The fee is what Convelio charged for the cancellation (absorbed, D2).
+    provider_cancel_state = Column(String(12), nullable=True)
+    provider_cancel_flagged_at = Column(DateTime(timezone=True), nullable=True)
+    provider_cancelled_at = Column(DateTime(timezone=True), nullable=True)
+    provider_cancel_fee_cents = Column(Integer, nullable=True)
+    provider_cancelled_by_admin_id = Column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     created_by_admin_id = Column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
     )

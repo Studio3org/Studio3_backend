@@ -5,6 +5,7 @@ from flask import request, g
 
 from src.shared.config.database import SessionLocal
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.modules.user.user_dao import get_user_by_id
 from src.modules.pieces.pieces_dao import get_piece
 from src.modules.posts.posts_dao import get_post
@@ -111,7 +112,7 @@ def rename(collection_id: str):
     db = SessionLocal()
     try:
         user_id = uuid.UUID(g.user["id"])
-        collection = _require_owned_collection(db, uuid.UUID(collection_id), user_id)
+        collection = _require_owned_collection(db, parse_uuid(collection_id, "Collection not found."), user_id)
         collections_dao.rename_collection(db, collection, name[:120])
         return _collection_summary_dict(db, collection), 200
     finally:
@@ -122,7 +123,7 @@ def delete(collection_id: str):
     db = SessionLocal()
     try:
         user_id = uuid.UUID(g.user["id"])
-        collection = _require_owned_collection(db, uuid.UUID(collection_id), user_id)
+        collection = _require_owned_collection(db, parse_uuid(collection_id, "Collection not found."), user_id)
         collections_dao.delete_collection(db, collection)
         return {"deleted": True}, 200
     finally:
@@ -141,7 +142,7 @@ def get_detail(collection_id: str):
     db = SessionLocal()
     try:
         viewer_id = uuid.UUID(g.user["id"])
-        collection = _require_owned_collection(db, uuid.UUID(collection_id), viewer_id)
+        collection = _require_owned_collection(db, parse_uuid(collection_id, "Collection not found."), viewer_id)
         items = collections_dao.list_items(db, collection.id)
 
         piece_ids = [i.target_id for i in items if i.target_type == "piece"]
@@ -268,7 +269,7 @@ def add_item(collection_id: str):
     db = SessionLocal()
     try:
         user_id = uuid.UUID(g.user["id"])
-        collection = _require_owned_collection(db, uuid.UUID(collection_id), user_id)
+        collection = _require_owned_collection(db, parse_uuid(collection_id, "Collection not found."), user_id)
         try:
             tid = uuid.UUID(str(target_id))
         except ValueError:
@@ -287,8 +288,11 @@ def remove_item(collection_id: str, target_type: str, target_id: str):
     db = SessionLocal()
     try:
         user_id = uuid.UUID(g.user["id"])
-        collection = _require_owned_collection(db, uuid.UUID(collection_id), user_id)
-        collections_dao.remove_item(db, collection.id, target_type, uuid.UUID(target_id))
+        collection = _require_owned_collection(db, parse_uuid(collection_id, "Collection not found."), user_id)
+        collections_dao.remove_item(
+            db, collection.id, target_type,
+            parse_uuid(target_id, f"{target_type.capitalize()} not found."),
+        )
         return {"removed": True, "itemCount": collections_dao.count_items(db, collection.id)}, 200
     finally:
         db.close()

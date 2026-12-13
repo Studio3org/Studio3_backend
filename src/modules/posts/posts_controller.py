@@ -9,6 +9,7 @@ from src.shared.config.database import SessionLocal
 from src.shared.models.user import User
 from src.shared.storage.s3_service import validate_user_media_url
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.modules.auth.auth_dao import find_user_by_username
 from src.modules.user.user_dao import get_user_by_id
 from src.modules.pieces.pieces_dao import get_piece, piece_to_dict
@@ -142,7 +143,7 @@ def enrich_post_dict(db, post, viewer_id: Optional[uuid.UUID]) -> dict:
 def get_detail(post_id: str, viewer_id: Optional[uuid.UUID] = None):
     db = SessionLocal()
     try:
-        post = get_post(db, uuid.UUID(post_id))
+        post = get_post(db, parse_uuid(post_id, "Post not found."))
         if not post:
             raise AppError("Post not found.", 404)
         return enrich_post_dict(db, post, viewer_id), 200
@@ -155,7 +156,7 @@ def patch(post_id: str):
     db = SessionLocal()
     try:
         user = get_user_by_id(db, uuid.UUID(g.user["id"]))
-        post = get_post(db, uuid.UUID(post_id))
+        post = get_post(db, parse_uuid(post_id, "Post not found."))
         if not post or post.user_id != user.id:
             raise AppError("Post not found.", 404)
         was_draft = post.status == "draft"
@@ -192,7 +193,7 @@ def delete(post_id: str):
     db = SessionLocal()
     try:
         user = get_user_by_id(db, uuid.UUID(g.user["id"]))
-        post = get_post(db, uuid.UUID(post_id))
+        post = get_post(db, parse_uuid(post_id, "Post not found."))
         if not post or post.user_id != user.id:
             raise AppError("Post not found.", 404)
         delete_post(db, post)
@@ -271,7 +272,7 @@ def list_saved_for_me(user_id: uuid.UUID):
 def related_for_piece(piece_id: str):
     db = SessionLocal()
     try:
-        posts = list_related_posts(db, uuid.UUID(piece_id))
+        posts = list_related_posts(db, parse_uuid(piece_id, "Piece not found."))
         return [post_to_dict(p) for p in posts], 200
     finally:
         db.close()

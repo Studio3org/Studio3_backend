@@ -103,9 +103,11 @@ def is_bundled(type: str, payload: Optional[dict]) -> bool:
 
 
 def saves_and_follows_mode(prefs: Optional[dict]) -> str:
-    """`daily` (the default, per `NoteNotifSettings`) or `instant`."""
+    """`instant` (the default since 11 Dec: a save or follow pushes as it happens) or `daily`
+    (one summary push a day). Unset or unknown values are `instant`; someone who explicitly
+    chose `daily` keeps it."""
     mode = (prefs or {}).get("savesAndFollowsMode")
-    return mode if mode in SUMMARY_MODES else SUMMARY_DAILY
+    return mode if mode in SUMMARY_MODES else SUMMARY_INSTANT
 
 
 def _day_start(now: Optional[datetime] = None) -> datetime:

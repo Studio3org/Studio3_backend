@@ -5,6 +5,7 @@ from flask import g, request
 
 from src.shared.config.database import SessionLocal
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.shared.utils.logger import get_logger
 from src.modules.bids import auction_dao, bid_dao
 from src.modules.notifications import notifications_dao
@@ -43,7 +44,7 @@ def place_bid(piece_id: str):
     db = SessionLocal()
     try:
         bidder = get_user_by_id(db, uuid.UUID(g.user["id"]))
-        piece = get_piece(db, uuid.UUID(piece_id))
+        piece = get_piece(db, parse_uuid(piece_id, "Piece not found."))
         if not piece:
             raise AppError("Piece not found.", 404)
 

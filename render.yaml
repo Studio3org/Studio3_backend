@@ -117,7 +117,11 @@ services:
       - key: CONVELIO_WEBHOOK_SECRET
         sync: false
       - key: SHIPPING_QUOTE_VALID_HOURS
-        value: "6"
+        value: "168"
+      - key: SHIPPING_TRANSIT_REGULAR
+        value: "15–25 business days"
+      - key: SHIPPING_TRANSIT_EXPRESS
+        value: "10–12 business days"
       - key: SHIPPING_INSURANCE_DEFAULT
         value: "true"
       - key: ORDER_AUTO_COMPLETE_DAYS
@@ -197,7 +201,11 @@ services:
       - key: CONVELIO_WEBHOOK_SECRET
         sync: false
       - key: SHIPPING_QUOTE_VALID_HOURS
-        value: "6"
+        value: "168"
+      - key: SHIPPING_TRANSIT_REGULAR
+        value: "15–25 business days"
+      - key: SHIPPING_TRANSIT_EXPRESS
+        value: "10–12 business days"
       - key: SHIPPING_INSURANCE_DEFAULT
         value: "true"
       - key: ORDER_AUTO_COMPLETE_DAYS

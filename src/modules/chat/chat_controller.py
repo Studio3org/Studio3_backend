@@ -9,6 +9,7 @@ from sqlalchemy import select
 from src.shared.config.database import SessionLocal
 from src.shared.models.user import User
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.shared.realtime.socketio_instance import socketio
 from src.modules.user.user_dao import get_user_by_id
 from src.modules.auth.auth_dao import find_user_by_username
@@ -202,7 +203,7 @@ def get_thread(conversation_id: str):
     db = SessionLocal()
     try:
         me_id = uuid.UUID(g.user["id"])
-        conversation = chat_dao.get_conversation(db, uuid.UUID(conversation_id))
+        conversation = chat_dao.get_conversation(db, parse_uuid(conversation_id, "Conversation not found."))
         _require_participant(conversation, me_id)
         before = datetime.fromisoformat(cursor) if cursor else None
         messages = chat_dao.list_messages(db, conversation.id, limit=limit + 1, before=before)
@@ -350,7 +351,7 @@ def send_message(conversation_id: str):
     db = SessionLocal()
     try:
         me_id = uuid.UUID(g.user["id"])
-        conversation = chat_dao.get_conversation(db, uuid.UUID(conversation_id))
+        conversation = chat_dao.get_conversation(db, parse_uuid(conversation_id, "Conversation not found."))
         _require_participant(conversation, me_id)
         if conversation.status == "closed":
             raise AppError("This conversation is closed.", 400)
@@ -374,7 +375,7 @@ def accept(conversation_id: str):
     db = SessionLocal()
     try:
         me_id = uuid.UUID(g.user["id"])
-        conversation = chat_dao.get_conversation(db, uuid.UUID(conversation_id))
+        conversation = chat_dao.get_conversation(db, parse_uuid(conversation_id, "Conversation not found."))
         _require_participant(conversation, me_id)
         if conversation.status == "pending" and chat_dao.initiator_id(db, conversation) == me_id:
             raise AppError("Only the person you messaged can accept this request.", 403)
@@ -390,7 +391,7 @@ def decline(conversation_id: str):
     db = SessionLocal()
     try:
         me_id = uuid.UUID(g.user["id"])
-        conversation = chat_dao.get_conversation(db, uuid.UUID(conversation_id))
+        conversation = chat_dao.get_conversation(db, parse_uuid(conversation_id, "Conversation not found."))
         _require_participant(conversation, me_id)
         if conversation.status == "pending" and chat_dao.initiator_id(db, conversation) == me_id:
             raise AppError("Only the person you messaged can decline this request.", 403)
@@ -411,7 +412,7 @@ def set_mute(conversation_id: str):
     db = SessionLocal()
     try:
         me_id = uuid.UUID(g.user["id"])
-        conversation = chat_dao.get_conversation(db, uuid.UUID(conversation_id))
+        conversation = chat_dao.get_conversation(db, parse_uuid(conversation_id, "Conversation not found."))
         _require_participant(conversation, me_id)
         return {"muted": chat_dao.set_muted(db, conversation, me_id, muted)}, 200
     finally:
@@ -422,7 +423,7 @@ def mark_read(conversation_id: str):
     db = SessionLocal()
     try:
         me_id = uuid.UUID(g.user["id"])
-        conversation = chat_dao.get_conversation(db, uuid.UUID(conversation_id))
+        conversation = chat_dao.get_conversation(db, parse_uuid(conversation_id, "Conversation not found."))
         _require_participant(conversation, me_id)
         read_at = chat_dao.mark_read(db, conversation, me_id)
         other_id = chat_dao.other_participant_id(conversation, me_id)

@@ -5,6 +5,7 @@ from flask import request, g
 
 from src.shared.config.database import SessionLocal
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.modules.addresses import addresses_dao
 
 REQUIRED_FIELDS = ("firstName", "lastName", "phone", "line1", "city", "state", "zip")
@@ -39,7 +40,7 @@ def _extract_fields(body: dict, require: bool) -> dict:
 
 
 def _require_owned(db, address_id: str, user_id: uuid.UUID):
-    address = addresses_dao.get_address(db, uuid.UUID(address_id))
+    address = addresses_dao.get_address(db, parse_uuid(address_id, "Address not found."))
     if not address or address.user_id != user_id:
         raise AppError("Address not found.", 404)
     return address

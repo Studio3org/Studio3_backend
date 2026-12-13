@@ -52,6 +52,8 @@ def order_row(order) -> dict | None:
 
 def order_full(detail: dict) -> dict:
     """The order detail screen. Includes the address, which is why nothing here is generic."""
+    from src.modules.shipping import cancellation, damage_claims
+
     order = detail["order"]
     return {
         "order": order_row(order),
@@ -75,6 +77,8 @@ def order_full(detail: dict) -> dict:
         "dispute": _fields(
             detail.get("dispute"), "id", "status", "reason", "amount_cents", "created_at",
         ),
+        "claim": damage_claims.view(detail.get("dispute"), detail.get("shipment")),
+        "convelioCancellation": cancellation.view(detail.get("shipment")),
         "ledger": [
             {**entry, "createdAt": _v(entry.get("createdAt") or entry.get("created_at"))}
             for entry in (_ledger(detail.get("ledger")))
@@ -96,10 +100,28 @@ def _ledger(rows) -> list[dict]:
 
 
 def dispute_row(row: dict) -> dict:
+    from src.modules.shipping import damage_claims
+
     return {
         "dispute": _fields(row["dispute"], "id", "status", "reason", "amount_cents",
                            "stripe_dispute_id", "created_at"),
         "order": order_row(row["order"]),
+        # 064: kind, photoUrls, hoursAfterDelivery, withinWindow/late, convelioReference,
+        # nextSteps.
+        "claim": damage_claims.view(row["dispute"], row.get("shipment")),
+    }
+
+
+def attention_shipment_row(shipment) -> dict:
+    """A row in Needs attention: a Convelio booking that failed, is unknown, on hold, or
+    still to cancel because its order was cancelled (`cancellation`)."""
+    from src.modules.shipping import cancellation
+
+    return {
+        "shipment": _fields(shipment, "id", "order_id", "status", "booking_state",
+                            "booking_error", "provider_status", "provider_order_ref",
+                            "provider_order_id", "dashboard_link", "updated_at"),
+        "convelioCancellation": cancellation.view(shipment),
     }
 
 

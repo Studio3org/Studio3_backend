@@ -1,7 +1,8 @@
 """The daily saves-and-follows push (BACKEND_CHANGES B7, `NotifSettings` "Daily summary: One
 notification a day with everything grouped").
 
-With the default `savesAndFollowsMode: "daily"`, a save or follow writes its Activity row
+For someone who chose `savesAndFollowsMode: "daily"` (the default is `"instant"` since 11 Dec;
+an unset or unknown value is instant), a save or follow writes its Activity row
 (bundled, see `notifications_dao._add_to_bundle`) but sends no push; the row is marked
 `summaryPending`. Once a day this sends each person one push for everything still unread, and
 clears the marks.

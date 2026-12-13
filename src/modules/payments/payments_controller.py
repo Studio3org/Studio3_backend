@@ -6,6 +6,7 @@ from flask import g, request
 from src.shared.config.database import SessionLocal
 from src.shared.config.stripe_client import get_stripe, platform_currency, stripe_configured
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.shared.utils.logger import get_logger
 from src.shared.utils.request_id import request_id
 from src.modules.orders import orders_dao
@@ -26,7 +27,7 @@ def create_payment_intent(order_id: str):
     db = SessionLocal()
     try:
         buyer_id = uuid.UUID(g.user["id"])
-        order = orders_dao.get_order_for_update(db, uuid.UUID(order_id))
+        order = orders_dao.get_order_for_update(db, parse_uuid(order_id, "Order not found."))
         if not order or order.buyer_id != buyer_id:
             raise AppError("Order not found.", 404)
         if order.status != "pending_payment":
@@ -84,7 +85,7 @@ def payment_status(order_id: str):
     db = SessionLocal()
     try:
         user_id = uuid.UUID(g.user["id"])
-        order = orders_dao.get_order(db, uuid.UUID(order_id))
+        order = orders_dao.get_order(db, parse_uuid(order_id, "Order not found."))
         if not order or (order.buyer_id != user_id and order.seller_id != user_id):
             raise AppError("Order not found.", 404)
         return {

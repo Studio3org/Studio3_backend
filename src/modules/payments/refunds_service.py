@@ -242,6 +242,11 @@ def refund_paid_order(
             orders_dao.transition_order(db, order, "refunded", commit=False)
             orders_dao.release_pieces(db, order, commit=False)
             money.book_refund_issued(db, order, commit=False)
+        # Booked with Convelio already? Their booking has to be cancelled by email (2 Dec):
+        # flagged for ops in this same transaction, so a refund never commits without it.
+        from src.modules.shipping import cancellation
+
+        to_cancel = cancellation.flag_if_booked(db, order)
         payout = db.execute(
             select(Payout).where(Payout.order_id == order.id)
         ).scalar_one_or_none()
@@ -258,6 +263,8 @@ def refund_paid_order(
             if actor_role == ROLE_ADMIN:
                 dispute.resolved_by_admin_id = actor_id
         db.commit()
+        if to_cancel is not None:
+            cancellation.email_ops(order.id, to_cancel.id)
         _notify_refunded(db, order, actor_role)
         logger.info("Order %s refunded by %s %s: %s", order.id, actor_role, actor_id, reason)
         return {"status": "refunded", "amountCents": order.total_cents}

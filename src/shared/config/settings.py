@@ -111,8 +111,17 @@ ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar("CONVELIO_BASE_URL", "Override the Convelio API URL (defaults from the key's prefix)."),
     EnvVar("CONVELIO_WEBHOOK_SECRET", "What Convelio signs webhooks with, if not the API key. "
            "Empty = CONVELIO_API_KEY.", secret=True),
-    EnvVar("SHIPPING_QUOTE_VALID_HOURS", "Hours a shipping quote can be bought on (prices change "
-           "daily; 6 until Convelio confirms its own validity).", default="6"),
+    EnvVar("SHIPPING_QUOTE_VALID_HOURS", "Hours a shipping quote can be bought on. 168 (7 days, "
+           "D1); Convelio's own production quotes hold for 30 days (2 Dec).", default="168"),
+    EnvVar("SHIPPING_TRANSIT_REGULAR", "Transit time shown for Regular shipping; its first and "
+           "last numbers are the business-day range for the estimated arrival.",
+           default="15–25 business days"),
+    EnvVar("SHIPPING_TRANSIT_EXPRESS", "Transit time shown for Express shipping; its first and "
+           "last numbers are the business-day range for the estimated arrival.",
+           default="10–12 business days"),
+    EnvVar("ADMIN_EMAIL", "The first admin account (scripts/bootstrap_admin.py), and the ops "
+           "inbox for shipping alerts (a Convelio booking to cancel). Unset = alerts are only "
+           "in the admin console."),
     EnvVar("SHIPPING_INSURANCE_DEFAULT", "Shipping insurance pre-ticked at checkout.", default="true"),
     EnvVar("ORDER_AUTO_COMPLETE_DAYS",
            "Days after delivery before an unconfirmed order completes and the artist is paid.",

@@ -75,11 +75,16 @@ def get_order_full(db: Session, order_id: uuid.UUID) -> Optional[dict]:
 def list_disputes(db: Session, status: Optional[str] = "open") -> list[dict]:
     """Dispute queue. Joined with the order so the queue can show amounts at risk without
     an N+1 per row."""
-    q = select(Dispute, Order).join(Order, Order.id == Dispute.order_id)
+    q = (
+        select(Dispute, Order, Shipment)
+        .join(Order, Order.id == Dispute.order_id)
+        # The shipment carries the Convelio reference ops quotes in a damage claim.
+        .outerjoin(Shipment, Shipment.order_id == Order.id)
+    )
     if status:
         q = q.where(Dispute.status == status)
     rows = db.execute(q.order_by(Dispute.created_at.asc())).all()
-    return [{"dispute": d, "order": o} for d, o in rows]
+    return [{"dispute": d, "order": o, "shipment": s} for d, o, s in rows]
 
 
 def count_open_disputes(db: Session) -> int:
@@ -148,14 +153,23 @@ def list_event_payouts_needing_attention(db: Session) -> list:
 
 
 def list_shipments_needing_attention(db: Session) -> list:
-    """Phase 8: Convelio bookings that failed or whose outcome is unknown, and shipments
-    Convelio put on hold or cancelled."""
-    from src.shared.models.shipment import Shipment
+    """Phase 8: Convelio bookings that failed or whose outcome is unknown, shipments
+    Convelio put on hold or cancelled, and bookings still to cancel with Convelio because
+    their order was cancelled (`provider_cancel_state = needed`). One that ops has marked
+    cancelled with Convelio (`done`) is finished and leaves the list."""
+    from src.shared.models.shipment import PROVIDER_CANCEL_DONE, PROVIDER_CANCEL_NEEDED, Shipment
 
     return list(db.execute(
         select(Shipment).where(
-            (Shipment.booking_state.in_(("failed", "unknown", "canceled")))
-            | (Shipment.provider_status == "on_hold")
+            (
+                (Shipment.booking_state.in_(("failed", "unknown", "canceled")))
+                | (Shipment.provider_status == "on_hold")
+                | (Shipment.provider_cancel_state == PROVIDER_CANCEL_NEEDED)
+            )
+            & (
+                Shipment.provider_cancel_state.is_(None)
+                | (Shipment.provider_cancel_state != PROVIDER_CANCEL_DONE)
+            )
         ).order_by(Shipment.updated_at.desc())
     ).scalars())
 

@@ -85,6 +85,23 @@
           <td>{% if shipment.actual_shipping_cost_cents %}
                 ${{ '%.2f'|format(shipment.actual_shipping_cost_cents / 100) }}
               {% else %}<span class="muted">not recorded</span>{% endif %}</td></tr>
+      {% if shipment.provider == 'convelio' %}
+      <tr><th>Convelio reference</th><td class="mono">{{ shipment.provider_order_ref or shipment.provider_order_id or '—' }}</td></tr>
+      {% endif %}
+      {% if convelio_cancel %}
+      <tr><th>Convelio cancellation</th>
+          <td>{% if convelio_cancel.state == 'done' %}
+                Cancelled with Convelio{% if convelio_cancel.feeCents %} — fee ${{ '%.2f'|format(convelio_cancel.feeCents / 100) }}{% else %} — no fee{% endif %}
+              {% else %}
+                <b style="color:var(--danger);">Needed</b>: email {{ convelio_cancel.email }} —
+                free until {{ convelio_cancel.freeUntil[:16].replace('T', ' ') if convelio_cancel.freeUntil else 'unknown' }} UTC
+                <form method="post" action="{{ url_for('admin.convelio_cancelled', order_id=order.id) }}" style="margin-top:6px;">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input name="fee" placeholder="Fee charged, USD (0 if free)" style="padding:6px;width:200px;">
+                  <button type="submit">Cancelled with Convelio</button>
+                </form>
+              {% endif %}</td></tr>
+      {% endif %}
     </table>
     {% if shipment.status != 'delivered' %}
     <form method="post" action="{{ url_for('admin.update_shipment', order_id=order.id) }}"
@@ -160,6 +177,19 @@
   <table>
     <tr><th>Status</th><td>{{ dispute.status.replace('_', ' ') }}</td></tr>
     <tr><th>Reason</th><td>{{ dispute.reason }}</td></tr>
+    {% if claim %}
+    <tr><th>Kind</th><td>{{ claim.kind.replace('_', ' ') }}</td></tr>
+    <tr><th>Reported</th><td>
+      {% if claim.hoursAfterDelivery is none %}<span class="muted">no delivery on record</span>
+      {% elif claim.late %}<b style="color:var(--danger);">late</b> — {{ '%.1f'|format(claim.hoursAfterDelivery) }} hours after delivery (Convelio needs 48)
+      {% else %}within 48 hours — {{ '%.1f'|format(claim.hoursAfterDelivery) }} hours after delivery{% endif %}
+    </td></tr>
+    {% if claim.photoUrls %}
+    <tr><th>Photos</th><td>{% for url in claim.photoUrls %}<a href="{{ url }}" target="_blank" rel="noopener">photo {{ loop.index }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</td></tr>
+    {% endif %}
+    <tr><th>Convelio reference</th><td class="mono">{{ claim.convelioReference or '—' }}</td></tr>
+    <tr><th>Next steps</th><td>{{ claim.nextSteps }}</td></tr>
+    {% endif %}
     {% if dispute.resolution_note %}
       <tr><th>Resolution</th><td>{{ dispute.resolution_note }}</td></tr>
       <tr><th>Resolved</th>

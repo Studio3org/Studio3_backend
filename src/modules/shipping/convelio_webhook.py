@@ -7,7 +7,7 @@ the stored row for ops — never surfaced to Convelio.
 
 **Signature:** `X-Convelio-signature` is the lowercase hex HMAC-SHA256 of the raw body, keyed
 with our API key (Convelio's answer of 9 Nov), or with CONVELIO_WEBHOOK_SECRET when that is set
-(production is signed with "your live secret token", which may be a separate value). There's no event id, so duplicates are caught
+(Convelio confirmed on 2 Dec that production is signed with the sk_live_ key itself). There's no event id, so duplicates are caught
 by a hash of the body.
 
 **Statuses (D-8)** map onto the existing order and shipment states — no new order states:
@@ -51,6 +51,7 @@ from src.shared.models.shipping import (
     ShipmentDocument,
     ShippingQuote,
 )
+from src.shared.utils import messages
 from src.shared.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -227,9 +228,8 @@ def _status(db, provider_order_id: str, status: str) -> None:
         if order.status == "shipped":
             orders_dao.transition_order(db, order, "awaiting_confirmation", allowed_from={"shipped"},
                                         commit=False)
-        _notify(db, order.buyer_id, "order_delivered", "order", order.id, "Your artwork has arrived",
-                "Confirm you received it in good condition to release payment to the artist.",
-                {"side": "buyer"})
+        _notify(db, order.buyer_id, "order_delivered", "order", order.id,
+                messages.ORDER_DELIVERED_TITLE, messages.ORDER_DELIVERED_BODY, {"side": "buyer"})
     if status == "canceled":
         shipment.booking_state = BOOKING_CANCELED
     if status in TOLD:

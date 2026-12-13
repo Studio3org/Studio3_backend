@@ -13,6 +13,8 @@ PURPOSE_DIRS = {
     "post": "posts",
     "chat": "chat",
     "event": "events",
+    # Photos for a report-an-issue (damage claims, 064).
+    "dispute": "disputes",
 }
 
 

@@ -25,6 +25,7 @@ from src.modules.admin.admin_auth import login_session, logout_session
 from src.modules.orders import orders_dao
 from src.modules.payments import payouts_service
 from src.modules.shipments import shipments_dao
+from src.modules.shipping import cancellation, damage_claims
 from src.modules.reports import report_dao
 from src.modules.reports.report_controller import comment_label
 
@@ -133,6 +134,8 @@ def order_detail(order_id: str, error: str = None, notice: str = None):
             notice=notice,
             couriers=shipments_dao.KNOWN_COURIERS,
             shipment_statuses=shipments_dao.VALID_SHIPMENT_STATUSES,
+            claim=damage_claims.view(detail.get("dispute"), detail.get("shipment")),
+            convelio_cancel=cancellation.view(detail.get("shipment")),
             **detail,
         )
     finally:
@@ -159,6 +162,8 @@ def disputes_queue():
             event_payouts=admin_dao.list_event_payouts_needing_attention(db),
             host_debts=admin_dao.list_open_host_debts(db),
             shipments=admin_dao.list_shipments_needing_attention(db),
+            cancel_view=cancellation.view,
+            claim_view=damage_claims.view,
             open_count=admin_dao.count_open_disputes(db),
             failed_count=admin_dao.count_failed_payouts(db),
             active_status=status,
@@ -406,6 +411,22 @@ def update_shipment(order_id: str):
         detail={"status": request.form.get("status")},
     )
     return redirect(url_for("admin.order_detail", order_id=order_id))
+
+
+def convelio_cancelled(order_id: str):
+    """Ops confirms Convelio cancelled a booking whose order was cancelled, and records any
+    fee (absorbed by the platform, D2). Safe to press twice."""
+    oid = _parse_uuid(order_id)
+    if not oid:
+        return redirect(url_for("admin.disputes_queue"))
+    try:
+        result = cancellation.mark_cancelled(oid, g.admin.id, _form_cents(request.form.get("fee")))
+    except AppError as e:
+        return order_detail(order_id, error=e.message)
+    if result["status"] == "done":
+        _audit(audit.AUDIT_CONVELIO_CANCELLED, subject_id=oid,
+               detail={"feeCents": result["feeCents"]})
+    return redirect(url_for("admin.disputes_queue"))
 
 
 def _form_cents(raw):

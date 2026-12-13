@@ -19,6 +19,7 @@ from src.shared.models.dispute import Dispute, DISPUTE_OPEN
 from src.shared.models.payout import Payout, PAYOUT_PENDING
 from src.shared.models.user import User
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.shared.utils.logger import get_logger
 from src.modules.user.user_dao import get_user_by_id
 from src.modules.pieces.pieces_dao import get_piece
@@ -101,7 +102,7 @@ def _stamp(order, priced: dict) -> None:
 def get_shipping_quote(piece_id: str):
     db = SessionLocal()
     try:
-        piece = get_piece(db, uuid.UUID(piece_id))
+        piece = get_piece(db, parse_uuid(piece_id, "Piece not found."))
         if not piece:
             raise AppError("Piece not found.", 404)
         from src.modules.shipping import shipping_config
@@ -111,7 +112,10 @@ def get_shipping_quote(piece_id: str):
             # Phase 8: live Convelio quotes — POST /pieces/:id/shipping-quotes with an address.
             return {"methods": [], "live": True, "speeds": list(SHIPPING_SPEEDS),
                     "deliveryTypes": list(DELIVERY_TYPES),
-                    "insuranceDefault": shipping_config.insurance_default()}, 200
+                    "insuranceDefault": shipping_config.insurance_default(),
+                    # Per speed: {label, minBusinessDays, maxBusinessDays} (Convelio, 2 Dec).
+                    "transit": shipping_config.transit_by_speed(),
+                    "quoteValidHours": shipping_config.quote_valid_hours()}, 200
         methods = [{"id": method, "cents": cents} for method, cents in SHIPPING_RATES_CENTS.items()]
         return {"methods": methods, "live": False}, 200
     finally:
@@ -126,7 +130,7 @@ def collect(piece_id: str):
     db = SessionLocal()
     try:
         buyer = get_user_by_id(db, uuid.UUID(g.user["id"]))
-        piece = get_piece(db, uuid.UUID(piece_id))
+        piece = get_piece(db, parse_uuid(piece_id, "Piece not found."))
         if not piece:
             raise AppError("Piece not found.", 404)
         if piece.user_id == buyer.id:
@@ -140,7 +144,7 @@ def collect(piece_id: str):
         if not piece.price_cents:
             raise AppError("This piece has no price set.", 400)
 
-        address = addresses_dao.get_address(db, uuid.UUID(address_id))
+        address = addresses_dao.get_address(db, parse_uuid(address_id, "Address not found."))
         if not address or address.user_id != buyer.id:
             raise AppError("Address not found.", 404)
 
@@ -193,7 +197,7 @@ def auction_checkout(piece_id: str):
     db = SessionLocal()
     try:
         buyer = get_user_by_id(db, uuid.UUID(g.user["id"]))
-        piece = get_piece(db, uuid.UUID(piece_id))
+        piece = get_piece(db, parse_uuid(piece_id, "Piece not found."))
         if not piece:
             raise AppError("Piece not found.", 404)
         if piece.status != "auction_won":
@@ -214,7 +218,7 @@ def auction_checkout(piece_id: str):
         if not winning or winning.bidder_id != buyer.id:
             raise AppError("Only the winning bidder can complete this purchase.", 403)
 
-        address = addresses_dao.get_address(db, uuid.UUID(address_id))
+        address = addresses_dao.get_address(db, parse_uuid(address_id, "Address not found."))
         if not address or address.user_id != buyer.id:
             raise AppError("Address not found.", 404)
 
@@ -277,7 +281,7 @@ def confirm(order_id: str):
     db = SessionLocal()
     try:
         buyer_id = uuid.UUID(g.user["id"])
-        order = orders_dao.get_order(db, uuid.UUID(order_id))
+        order = orders_dao.get_order(db, parse_uuid(order_id, "Order not found."))
         if not order or order.buyer_id != buyer_id:
             raise AppError("Order not found.", 404)
 
@@ -342,7 +346,7 @@ def confirm_received(order_id: str):
     db = SessionLocal()
     try:
         user_id = uuid.UUID(g.user["id"])
-        order = orders_dao.get_order_for_update(db, uuid.UUID(order_id))
+        order = orders_dao.get_order_for_update(db, parse_uuid(order_id, "Order not found."))
         if not order or order.buyer_id != user_id:
             raise AppError("Order not found.", 404)
         if order.status == "completed":
@@ -365,11 +369,11 @@ def confirm_received(order_id: str):
     # payout retryable from the admin queue, not roll back the collector's confirmation.
     from src.modules.payments import payouts_service
 
-    payouts_service.release_payout_for_order(uuid.UUID(order_id))
+    payouts_service.release_payout_for_order(parse_uuid(order_id, "Order not found."))
 
     db = SessionLocal()
     try:
-        order = orders_dao.get_order(db, uuid.UUID(order_id))
+        order = orders_dao.get_order(db, parse_uuid(order_id, "Order not found."))
         return orders_dao.order_to_dict(db, order), 200
     finally:
         db.close()
@@ -377,7 +381,11 @@ def confirm_received(order_id: str):
 
 def report_issue(order_id: str):
     """Collector reports a problem instead of confirming — blocks payout, opens a dispute
-    for ops to resolve manually."""
+    for ops to resolve manually.
+
+    Optional (064): `kind` (damaged / not_arrived / other, default other) and up to 10
+    `photoUrls` from our own media storage; `damaged` needs photos (Convelio's insurance). The
+    hours since delivery are recorded; past 48 the report is still accepted, flagged late."""
     body = request.get_json() or {}
     reason = (body.get("reason") or "").strip()
     if not reason:
@@ -388,13 +396,20 @@ def report_issue(order_id: str):
     db = SessionLocal()
     try:
         user_id = uuid.UUID(g.user["id"])
-        order = orders_dao.get_order_for_update(db, uuid.UUID(order_id))
+        order = orders_dao.get_order_for_update(db, parse_uuid(order_id, "Order not found."))
         if not order or order.buyer_id != user_id:
             raise AppError("Order not found.", 404)
         if order.status == "disputed":
             return orders_dao.order_to_dict(db, order), 200
         if order.status not in ("shipped", "awaiting_confirmation", "paid"):
             raise AppError(f"Can't report an issue on a {order.status} order.", 409)
+        from src.modules.shipments import shipments_dao
+        from src.modules.shipping import damage_claims
+
+        buyer = get_user_by_id(db, user_id)
+        kind, photo_urls = damage_claims.validate(body, buyer.username)
+        shipment = shipments_dao.get_shipment(db, order.id)
+        hours = damage_claims.hours_after_delivery(shipment.delivered_at if shipment else None)
 
         existing = db.execute(
             select(Dispute).where(Dispute.order_id == order.id)
@@ -407,6 +422,9 @@ def report_issue(order_id: str):
                     opened_by_id=user_id,
                     reason=reason,
                     status=DISPUTE_OPEN,
+                    kind=kind,
+                    photo_urls=photo_urls,
+                    reported_hours_after_delivery=hours,
                 )
             )
         orders_dao.transition_order(db, order, "disputed", commit=False)
@@ -424,7 +442,8 @@ def report_issue(order_id: str):
                     actor_id=user_id,
                     target_type="order",
                     target_id=order.id,
-                    payload={"reason": reason},
+                    payload={"reason": reason, "kind": kind,
+                             "late": damage_claims.is_late(hours)},
                     title="Order disputed",
                     body=f"A collector reported an issue on order {str(order.id)[:8]}",
                 )
@@ -440,7 +459,7 @@ def get_detail(order_id: str):
     db = SessionLocal()
     try:
         user_id = uuid.UUID(g.user["id"])
-        order = orders_dao.get_order(db, uuid.UUID(order_id))
+        order = orders_dao.get_order(db, parse_uuid(order_id, "Order not found."))
         _require_participant(order, user_id)
         return orders_dao.order_to_dict(db, order), 200
     finally:
@@ -457,7 +476,7 @@ def patch(order_id: str):
         user_id = uuid.UUID(g.user["id"])
         # Locked: cancellation races a payment webhook that may be flipping the same order
         # to paid right now.
-        order = orders_dao.get_order_for_update(db, uuid.UUID(order_id))
+        order = orders_dao.get_order_for_update(db, parse_uuid(order_id, "Order not found."))
         _require_participant(order, user_id)
 
         if new_status not in CLIENT_DRIVEN_TRANSITIONS:
@@ -499,12 +518,12 @@ def patch(order_id: str):
     from src.shared.models.refund import ROLE_SELLER
 
     refunds_service.refund_paid_order(
-        uuid.UUID(order_id), actor_id=user_id, actor_role=ROLE_SELLER,
+        parse_uuid(order_id, "Order not found."), actor_id=user_id, actor_role=ROLE_SELLER,
         reason=(body.get("reason") or "Cancelled by the artist.").strip()[:2000],
     )
     db = SessionLocal()
     try:
-        return orders_dao.order_to_dict(db, orders_dao.get_order(db, uuid.UUID(order_id))), 200
+        return orders_dao.order_to_dict(db, orders_dao.get_order(db, parse_uuid(order_id, "Order not found."))), 200
     finally:
         db.close()
 

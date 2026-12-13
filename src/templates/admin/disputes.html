@@ -19,7 +19,7 @@
   <h2 style="font-size:15px;margin-top:0;">Disputes</h2>
   <table>
     <thead>
-      <tr><th>Order</th><th>Opened</th><th>Amount held</th><th>Reason</th><th>Status</th></tr>
+      <tr><th>Order</th><th>Opened</th><th>Amount held</th><th>Kind</th><th>Reason</th><th>Status</th></tr>
     </thead>
     <tbody>
       {% for row in rows %}
@@ -29,12 +29,15 @@
         </td>
         <td class="muted">{{ row.dispute.created_at.strftime('%Y-%m-%d') }}</td>
         <td>${{ '%.2f'|format(row.order.total_cents / 100) }}</td>
+        {% set claim = claim_view(row.dispute, row.shipment) %}
+        <td>{{ claim.kind.replace('_', ' ') }}{% if claim.photoUrls %} · {{ claim.photoUrls|length }} photo{{ 's' if claim.photoUrls|length != 1 }}{% endif %}
+          {% if claim.late %}<br><b style="color:var(--danger);">late</b>{% elif claim.late == false %}<br><span class="muted">within 48h</span>{% endif %}</td>
         <td>{{ row.dispute.reason[:120] }}{% if row.dispute.reason|length > 120 %}…{% endif %}</td>
         <td><span class="pill {{ 'disputed' if row.dispute.status == 'open' else 'completed' }}">
           {{ row.dispute.status.replace('_', ' ') }}</span></td>
       </tr>
       {% else %}
-      <tr><td colspan="5" class="muted">Nothing here — no disputes in this state.</td></tr>
+      <tr><td colspan="6" class="muted">Nothing here — no disputes in this state.</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -170,18 +173,30 @@
     Convelio bookings that failed or whose result we never heard back about, and shipments on
     hold or cancelled. An unknown booking may exist at Convelio: check their dashboard before
     booking again. A cancelled one usually means a refund from the order page.
+    <b>To cancel with Convelio:</b> the order was cancelled after its courier was booked. Email
+    order@convelio.com with the reference — free until the time shown if nothing has moved,
+    then a €100 minimum fee (the full cost once a label or pickup is booked). The platform
+    absorbs any fee; record it when you mark the booking cancelled.
   </p>
   <table>
-    <thead><tr><th>Order</th><th>Booking</th><th>Convelio status</th><th>Error</th><th></th></tr></thead>
+    <thead><tr><th>Order</th><th>Booking</th><th>Convelio status</th><th>Reference</th><th>Error</th><th></th></tr></thead>
     <tbody>
       {% for s in shipments %}
+      {% set cancel = cancel_view(s) %}
       <tr>
         <td class="mono"><a href="{{ url_for('admin.order_detail', order_id=s.order_id) }}">{{ s.order_id.hex[:8] }}</a></td>
-        <td>{{ s.booking_state or '—' }}</td>
+        <td>{% if cancel %}<b>to cancel with Convelio</b>{% else %}{{ s.booking_state or '—' }}{% endif %}</td>
         <td>{{ s.provider_status or '—' }}</td>
-        <td style="color:var(--danger);">{{ (s.booking_error or '')[:160] }}</td>
+        <td class="mono">{{ s.provider_order_ref or s.provider_order_id or '—' }}</td>
+        <td style="color:var(--danger);">{% if cancel %}Email {{ cancel.email }} — free until {{ cancel.freeUntil[:16].replace('T', ' ') if cancel.freeUntil else 'unknown' }} UTC{% else %}{{ (s.booking_error or '')[:160] }}{% endif %}</td>
         <td>
-          {% if s.booking_state == 'failed' %}
+          {% if cancel %}
+          <form method="post" action="{{ url_for('admin.convelio_cancelled', order_id=s.order_id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input name="fee" placeholder="Fee charged, USD (0 if free)" style="width:12em;">
+            <button type="submit">Cancelled with Convelio</button>
+          </form>
+          {% elif s.booking_state == 'failed' %}
           <form method="post" action="{{ url_for('admin.retry_booking', order_id=s.order_id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit">Book again</button>
@@ -190,7 +205,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="5" class="muted">None.</td></tr>
+      <tr><td colspan="6" class="muted">None.</td></tr>
       {% endfor %}
     </tbody>
   </table>

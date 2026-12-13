@@ -5,6 +5,7 @@ from flask import request, g
 
 from src.shared.config.database import SessionLocal
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.modules.auth.auth_dao import find_user_by_username
 from src.modules.user.user_dao import get_user_by_id
 from src.modules.pieces.pieces_dao import get_piece
@@ -40,7 +41,7 @@ def list_for_me(user_id: uuid.UUID):
 def get_detail(series_id: str):
     db = SessionLocal()
     try:
-        series = series_dao.get_series(db, uuid.UUID(series_id))
+        series = series_dao.get_series(db, parse_uuid(series_id, "Series not found."))
         if not series:
             raise AppError("Series not found.", 404)
         owner = get_user_by_id(db, series.user_id)
@@ -114,7 +115,7 @@ def patch(series_id: str):
     body = request.get_json() or {}
     db = SessionLocal()
     try:
-        series = _require_owned_series(db, uuid.UUID(series_id), uuid.UUID(g.user["id"]))
+        series = _require_owned_series(db, parse_uuid(series_id, "Series not found."), uuid.UUID(g.user["id"]))
         if "name" in body:
             name = (body.get("name") or "").strip()
             if not name:
@@ -127,7 +128,7 @@ def patch(series_id: str):
             series.description = text[:4000] if text else None
             db.commit()
         if "pieceOrder" in body:
-            piece_order = [uuid.UUID(pid) for pid in body["pieceOrder"]]
+            piece_order = [parse_uuid(pid, "Piece not found.") for pid in body["pieceOrder"]]
             series_dao.set_piece_order(db, series.id, piece_order)
         db.refresh(series)
         return series_dao.series_detail_dict(db, series), 200
@@ -140,7 +141,7 @@ def delete(series_id: str):
     not grouped." Owner only; anyone else's series is a 404, as for every other edit."""
     db = SessionLocal()
     try:
-        series = _require_owned_series(db, uuid.UUID(series_id), uuid.UUID(g.user["id"]))
+        series = _require_owned_series(db, parse_uuid(series_id, "Series not found."), uuid.UUID(g.user["id"]))
         deleted_id = str(series.id)
         series_dao.delete_series(db, series)
         return {"id": deleted_id, "deleted": True}, 200
@@ -155,8 +156,8 @@ def add_piece(series_id: str):
         raise AppError("pieceId is required.", 400)
     db = SessionLocal()
     try:
-        series = _require_owned_series(db, uuid.UUID(series_id), uuid.UUID(g.user["id"]))
-        piece = get_piece(db, uuid.UUID(piece_id))
+        series = _require_owned_series(db, parse_uuid(series_id, "Series not found."), uuid.UUID(g.user["id"]))
+        piece = get_piece(db, parse_uuid(piece_id, "Piece not found."))
         if not piece or piece.user_id != series.user_id:
             raise AppError("Piece not found.", 404)
         existing = series_dao.get_series_for_piece(db, piece.id)
@@ -172,8 +173,8 @@ def add_piece(series_id: str):
 def remove_piece(series_id: str, piece_id: str):
     db = SessionLocal()
     try:
-        series = _require_owned_series(db, uuid.UUID(series_id), uuid.UUID(g.user["id"]))
-        series_dao.remove_piece_from_series(db, series.id, uuid.UUID(piece_id))
+        series = _require_owned_series(db, parse_uuid(series_id, "Series not found."), uuid.UUID(g.user["id"]))
+        series_dao.remove_piece_from_series(db, series.id, parse_uuid(piece_id, "Piece not found."))
         return series_dao.series_detail_dict(db, series), 200
     finally:
         db.close()

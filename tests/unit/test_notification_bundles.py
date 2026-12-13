@@ -24,6 +24,8 @@ from src.shared.models.user import User
 
 OWNER = uuid.uuid4()
 PIECE = uuid.uuid4()
+# Instant is the default since 11 Dec, so daily-mode tests opt in explicitly.
+DAILY = {"savesAndFollowsMode": "daily"}
 
 
 def _user(name, prefs=None):
@@ -95,10 +97,13 @@ def test_saves_and_follows_bundle_but_an_accepted_follow_request_does_not():
     assert not is_bundled("like", None) and not is_bundled("follow_request", None)
 
 
-def test_the_mode_is_daily_unless_set_to_instant():
-    assert saves_and_follows_mode(None) == "daily"
+def test_the_mode_is_instant_unless_set_to_daily():
+    """Instant is the default (11 Dec); only an explicit "daily" holds pushes for the summary."""
+    assert saves_and_follows_mode(None) == "instant"
+    assert saves_and_follows_mode({}) == "instant"
+    assert saves_and_follows_mode({"savesAndFollowsMode": "weekly"}) == "instant"
+    assert saves_and_follows_mode({"savesAndFollowsMode": "daily"}) == "daily"
     assert saves_and_follows_mode({"savesAndFollowsMode": "instant"}) == "instant"
-    assert saves_and_follows_mode({"savesAndFollowsMode": "weekly"}) == "daily"
 
 
 def test_a_new_person_joins_at_the_front_and_a_repeat_changes_nothing():
@@ -130,7 +135,7 @@ def test_the_bundle_lines():
 # --- writing ------------------------------------------------------------------------------
 
 def test_the_first_save_starts_a_bundle_and_daily_mode_holds_the_push(pushes):
-    owner, amara = _user("Owner"), _user("Amara Osei")
+    owner, amara = _user("Owner", DAILY), _user("Amara Osei")
     owner.id = OWNER
     db = _Session([owner, amara])
     row = _save(db, amara)
@@ -141,7 +146,7 @@ def test_the_first_save_starts_a_bundle_and_daily_mode_holds_the_push(pushes):
 
 
 def test_a_second_person_the_same_day_joins_the_row_and_brings_it_back_unread(pushes):
-    owner, amara, kai = _user("Owner"), _user("Amara Osei"), _user("Kai Mensah")
+    owner, amara, kai = _user("Owner", DAILY), _user("Amara Osei"), _user("Kai Mensah")
     owner.id = OWNER
     db = _Session([owner, amara, kai])
     first = _save(db, amara)
@@ -257,3 +262,19 @@ def test_a_kind_turned_off_is_left_out_and_nothing_left_sends_nothing(pushes):
     db = _Session([owner], [_pending(owner.id, "save", 4, "Amara")])
     assert send_daily_summaries(db) == 0
     assert pushes == []
+
+
+def test_with_no_preference_set_a_save_pushes_straight_away(pushes):
+    """The 11 Dec default: nothing chosen means instant, and nothing waits for the summary."""
+    owner, amara = _user("Owner"), _user("Amara Osei")
+    owner.id = OWNER
+    db = _Session([owner, amara])
+    row = _save(db, amara)
+    assert pushes == [(OWNER, "Amara Osei saved your piece")]
+    assert "summaryPending" not in row.payload
+
+
+def test_the_default_preferences_say_instant():
+    from src.modules.user.user_controller import DEFAULT_NOTIFICATION_PREFERENCES
+
+    assert DEFAULT_NOTIFICATION_PREFERENCES["savesAndFollowsMode"] == "instant"

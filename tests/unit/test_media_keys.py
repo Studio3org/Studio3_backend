@@ -84,7 +84,7 @@ def test_the_api_accepts_exactly_the_purposes_that_have_a_directory():
 
     source = inspect.getsource(media_controller.presign)
     accepted = {
-        p for p in ("profile", "cover", "piece", "post", "chat", "event")
+        p for p in ("profile", "cover", "piece", "post", "chat", "event", "dispute")
         if f'"{p}"' in source
     }
     assert accepted == set(PURPOSE_DIRS)

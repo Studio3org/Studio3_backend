@@ -78,6 +78,12 @@ def retry_refund(order_id):
     return admin_controller.retry_refund(order_id)
 
 
+@admin_bp.post("/orders/<order_id>/convelio-cancelled")
+@admin_session_required
+def convelio_cancelled(order_id):
+    return admin_controller.convelio_cancelled(order_id)
+
+
 @admin_bp.post("/orders/<order_id>/retry-booking")
 @admin_session_required
 def retry_booking(order_id):

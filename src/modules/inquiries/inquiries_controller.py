@@ -9,6 +9,7 @@ from sqlalchemy import select
 from src.shared.config.database import SessionLocal
 from src.shared.models.user import User
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.modules.user.user_dao import get_user_by_id
 from src.modules.pieces.pieces_dao import get_piece
 from src.modules.inquiries import inquiries_dao
@@ -97,7 +98,7 @@ def get_thread(inquiry_id: str):
     db = SessionLocal()
     try:
         me_id = uuid.UUID(g.user["id"])
-        inquiry = inquiries_dao.get_inquiry(db, uuid.UUID(inquiry_id))
+        inquiry = inquiries_dao.get_inquiry(db, parse_uuid(inquiry_id, "Inquiry not found."))
         _require_participant(inquiry, me_id)
         before = datetime.fromisoformat(cursor) if cursor else None
         messages = inquiries_dao.list_messages(db, inquiry.id, limit=limit + 1, before=before)
@@ -133,7 +134,7 @@ def create_inquiry():
     db = SessionLocal()
     try:
         me = get_user_by_id(db, uuid.UUID(g.user["id"]))
-        piece = get_piece(db, uuid.UUID(piece_id))
+        piece = get_piece(db, parse_uuid(piece_id, "Piece not found."))
         if not piece:
             raise AppError("Piece not found.", 404)
         if piece.user_id == me.id:
@@ -182,7 +183,7 @@ def reply(inquiry_id: str):
     db = SessionLocal()
     try:
         me_id = uuid.UUID(g.user["id"])
-        inquiry = inquiries_dao.get_inquiry(db, uuid.UUID(inquiry_id))
+        inquiry = inquiries_dao.get_inquiry(db, parse_uuid(inquiry_id, "Inquiry not found."))
         _require_participant(inquiry, me_id)
         if inquiry.status == "closed":
             raise AppError("This inquiry is closed.", 400)
@@ -212,7 +213,7 @@ def accept(inquiry_id: str):
     db = SessionLocal()
     try:
         me_id = uuid.UUID(g.user["id"])
-        inquiry = inquiries_dao.get_inquiry(db, uuid.UUID(inquiry_id))
+        inquiry = inquiries_dao.get_inquiry(db, parse_uuid(inquiry_id, "Inquiry not found."))
         _require_participant(inquiry, me_id)
         if inquiry.seller_id != me_id:
             raise AppError("Only the seller can accept a request.", 403)
@@ -228,7 +229,7 @@ def decline(inquiry_id: str):
     db = SessionLocal()
     try:
         me_id = uuid.UUID(g.user["id"])
-        inquiry = inquiries_dao.get_inquiry(db, uuid.UUID(inquiry_id))
+        inquiry = inquiries_dao.get_inquiry(db, parse_uuid(inquiry_id, "Inquiry not found."))
         _require_participant(inquiry, me_id)
         if inquiry.seller_id != me_id:
             raise AppError("Only the seller can decline a request.", 403)
@@ -244,7 +245,7 @@ def mark_read(inquiry_id: str):
     db = SessionLocal()
     try:
         me_id = uuid.UUID(g.user["id"])
-        inquiry = inquiries_dao.get_inquiry(db, uuid.UUID(inquiry_id))
+        inquiry = inquiries_dao.get_inquiry(db, parse_uuid(inquiry_id, "Inquiry not found."))
         _require_participant(inquiry, me_id)
         inquiries_dao.mark_read(db, inquiry, me_id)
         return {"read": True}, 200

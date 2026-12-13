@@ -10,6 +10,7 @@ from src.shared.models.piece import Piece
 from src.shared.models.user import User
 from src.shared.storage.s3_service import validate_user_media_url
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.modules.user import drafts
 from src.modules.auth.auth_dao import find_user_by_username
 from src.modules.user.user_dao import get_user_by_id
@@ -380,6 +381,7 @@ def _viewer_order(db, piece, viewer_id) -> Optional[dict]:
     from sqlalchemy import or_
 
     from src.modules.orders import orders_dao
+    from src.modules.shipping import arrival
     from src.shared.models.order import Order, OrderItem
     from src.shared.models.shipment import Shipment
 
@@ -398,10 +400,11 @@ def _viewer_order(db, piece, viewer_id) -> Optional[dict]:
         "status": order.status,
         "deliveryType": order.delivery_type,
         "shipment": orders_dao.shipment_view(shipment),
-        # Convelio arranges the pickup date with the artist by phone and gives no ETA in its
-        # API, so these stay empty until it does.
+        # Convelio arranges the pickup date with the artist by phone, so this stays empty.
         "pickupAt": None,
-        "arrivalWindow": None,
+        # Booked with Convelio: booking date + the speed's transit time in business days,
+        # {from, to, estimate: true}; the delivery date once delivered (estimate: false).
+        "arrivalWindow": arrival.arrival_window(db, order, shipment),
         "onTime": None,
     }
 
@@ -409,7 +412,7 @@ def _viewer_order(db, piece, viewer_id) -> Optional[dict]:
 def get_detail(piece_id: str, viewer_id: Optional[uuid.UUID] = None):
     db = SessionLocal()
     try:
-        piece = get_piece(db, uuid.UUID(piece_id))
+        piece = get_piece(db, parse_uuid(piece_id, "Piece not found."))
         if not piece:
             raise AppError("Piece not found.", 404)
         return enrich_piece_dict(db, piece, viewer_id), 200
@@ -426,7 +429,7 @@ def patch(piece_id: str):
         # Locked, not a plain read: this function can now move a piece out of `live`, which
         # races the auction close sweep for the same row.
         piece = db.execute(
-            select(Piece).where(Piece.id == uuid.UUID(piece_id)).with_for_update()
+            select(Piece).where(Piece.id == parse_uuid(piece_id, "Piece not found.")).with_for_update()
         ).scalar_one_or_none()
         if not piece or piece.deleted_at is not None or piece.user_id != user.id:
             raise AppError("Piece not found.", 404)
@@ -534,7 +537,7 @@ def delete(piece_id: str):
     db = SessionLocal()
     try:
         user = get_user_by_id(db, uuid.UUID(g.user["id"]))
-        piece = get_piece(db, uuid.UUID(piece_id))
+        piece = get_piece(db, parse_uuid(piece_id, "Piece not found."))
         if not piece or piece.user_id != user.id:
             raise AppError("Piece not found.", 404)
         delete_piece(db, piece)

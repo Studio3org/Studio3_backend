@@ -175,22 +175,29 @@ def book_refund_issued(db: Session, order: Order, commit: bool = True):
 
 
 def book_shipping_cost(
-    db: Session, order: Order, actual_cost_cents: int, commit: bool = True
+    db: Session, order: Order, actual_cost_cents: int, commit: bool = True,
+    *, charge: str | None = None,
 ):
     """What the courier actually charged, paid from the platform's own funds outside
     Stripe — hence platform_bank, not platform_clearing. Without this the books only ever
-    show the flat rate collected from the buyer and overstate platform revenue."""
+    show the flat rate collected from the buyer and overstate platform revenue.
+
+    `charge` names a further charge on the same order beyond the shipping itself (e.g.
+    `convelio_cancel_fee`): same accounts, its own idempotency key, so it is booked once and
+    is not swallowed by the order's shipping-cost posting."""
     entries = [
         (get_platform_account(db, ACCOUNT_SHIPPING_COSTS), DEBIT, actual_cost_cents),
         (get_platform_account(db, ACCOUNT_PLATFORM_BANK), CREDIT, actual_cost_cents),
     ]
+    key = f"shipping_cost:{order.id}" + (f":{charge}" if charge else "")
+    what = f"Courier cost ({charge.replace('_', ' ')})" if charge else "Courier cost"
     return ledger_service.post_transaction(
         db,
         txn_type=TXN_SHIPPING_COST_RECORDED,
         entries=entries,
-        idempotency_key=f"shipping_cost:{order.id}",
+        idempotency_key=key,
         order_id=order.id,
-        description=f"Courier cost for order {order.id}",
+        description=f"{what} for order {order.id}",
         commit=commit,
     )
 

@@ -21,7 +21,7 @@ Read this first if you are coming back to the server rather than building it.
 | Stripe | **Live** keys (`sk_live_`) |
 | Convelio | **Sandbox** key (`sk_test_`) while the team tests |
 | Convelio webhooks | Sandbox webhooks registered to `https://api.studio-3.co/api/webhooks/convelio` |
-| Quote validity | 6 hours (`SHIPPING_QUOTE_VALID_HOURS`), until Convelio confirms its own |
+| Quote validity | 7 days / 168 hours (`SHIPPING_QUOTE_VALID_HOURS`, D1 of 11 Dec); Convelio's production quotes hold 30 days. Takes effect on the next deploy, unless `deploy/config.env` still sets 6 |
 | Apple Wallet | **On**. Pass Type ID `pass.co.studio-3.ticket`, certificate expires **21 Dec 2027** |
 | Google Wallet | **On**, issuer `3388000000023151690`. Publishing requested 21 Nov; until Google approves, only console users can save passes |
 | Push notifications | Firebase project **`studio-3-916e0`** (studio-3.co organisation). iPhone push uses APNs key `VHXGZST7G8` |
@@ -382,7 +382,9 @@ CONVELIO_ENABLED=true
 CONVELIO_API_KEY='sk_test_...'     # the sandbox key now; sk_live_... at launch
 # CONVELIO_BASE_URL               leave unset: the key's prefix picks sandbox or production
 # CONVELIO_WEBHOOK_SECRET         only if Convelio signs live webhooks with a token other than the key
-SHIPPING_QUOTE_VALID_HOURS=6       # prices change daily; raise once Convelio confirms how long quotes hold
+SHIPPING_QUOTE_VALID_HOURS=168     # 7 days (D1); Convelio's production quotes hold for 30
+SHIPPING_TRANSIT_REGULAR='15–25 business days'   # shown per speed; drives the estimated arrival
+SHIPPING_TRANSIT_EXPRESS='10–12 business days'
 SHIPPING_INSURANCE_DEFAULT=true
 ORDER_AUTO_COMPLETE_DAYS=7
 ```
@@ -491,17 +493,28 @@ warns about; re-save it with the `cryptography` library before use (as done on 2
    password manager, and run `./deploy/deploy.sh`. It only works on
    `https://api.convelio.com/v2`, which the code picks from the key.
 2. Register the live webhooks: the two commands in step 12, with the live key loaded.
-3. **Check how live webhooks are signed.** Convelio says production deliveries are signed with
-   "your live secret token". We asked whether that is the `sk_live_` API key or a separate
-   token. If it's the key, nothing changes. If it's separate, put it in
-   `CONVELIO_WEBHOOK_SECRET` in `deploy/config.env` before deploying the live key, or every
-   live webhook is rejected with 401 and orders never move past paid.
-4. **Quote validity.** `SHIPPING_QUOTE_VALID_HOURS` is 6 until Convelio says how long a
-   production quote holds; set it to their answer.
-5. Answered on 21 Nov: US routes get instant prices and estimates. Only large works framed
+3. **Request the live key only at launch.** Convelio's subscription starts when the live key
+   is issued, so ask for it when real buyers are about to arrive, not before.
+4. **Live webhooks are signed with the `sk_live_` key itself** (Convelio, 2 Dec): there is no
+   separate secret. Leave `CONVELIO_WEBHOOK_SECRET` empty; the code verifies with
+   `CONVELIO_API_KEY`.
+5. **Quote validity.** Production quotes hold for 30 days (Convelio, 2 Dec). We keep 7 days
+   (`SHIPPING_QUOTE_VALID_HOURS=168`, D1). If `deploy/config.env` still has
+   `SHIPPING_QUOTE_VALID_HOURS=6` from before, change it to 168 or delete the line.
+6. **Set `ADMIN_EMAIL`** to an inbox ops reads: when a paid order is cancelled after its
+   courier was booked, that address gets "Cancel Convelio booking …" with the reference.
+   Cancelling is by email to order@convelio.com only — free within 48 hours of booking if
+   nothing has moved, then a €100 minimum fee, or the full cost once a label or pickup is
+   booked. The platform absorbs the fee (D2); ops records it with "Cancelled with Convelio" in
+   /admin → Needs attention.
+7. **Damage claims** need the damage reported within 48 hours of delivery, with photos of the
+   damage and of the packaging inside and out, and the sale receipt. The app asks for photos;
+   a report after 48 hours is accepted but marked late in /admin (D3).
+8. Answered on 21 Nov: US routes get instant prices and estimates. Only large works framed
    under glass (about 95 × 75 cm and up) and Alaska, Hawaii and US territories are priced by
-   hand. Still waiting on Convelio: the signing token, quote validity, cancellation fees,
-   coverage, transit times, and dimensions being swapped in their responses.
+   hand. Answered on 2 Dec: quote validity, webhook signing, cancellation, insurance claims
+   and transit times (Regular 15–25 business days, Express 10–12). Still open: coverage, and
+   dimensions being swapped in their responses.
 
 ---
 

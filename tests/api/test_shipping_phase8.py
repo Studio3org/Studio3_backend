@@ -321,7 +321,8 @@ def test_webhooks_check_a_separate_signing_secret_when_one_is_set(db, client, co
     assert ok.status_code == 200
 
 
-def test_a_quote_can_be_bought_on_for_6_hours_by_default(db, client, auth_headers, convelio, monkeypatch):
+def test_a_quote_can_be_bought_on_for_7_days_by_default(db, client, auth_headers, convelio, monkeypatch):
+    """D1 (11 Dec): 168 hours. Convelio's own production quotes hold for 30 days."""
     monkeypatch.delenv("SHIPPING_QUOTE_VALID_HOURS", raising=False)
     _, piece = _shippable(db)
     buyer, address = _buyer(db)
@@ -329,7 +330,7 @@ def test_a_quote_can_be_bought_on_for_6_hours_by_default(db, client, auth_header
     quote = _quote(client, auth_headers(buyer), piece, address).get_json()["data"]
 
     left = datetime.fromisoformat(quote["expiresAt"]) - datetime.now(timezone.utc)
-    assert timedelta(hours=5, minutes=55) < left <= timedelta(hours=6)
+    assert timedelta(hours=167, minutes=55) < left <= timedelta(hours=168)
 
 
 def test_the_pickup_address_is_the_artists_own_us_address_with_a_phone(db, client, auth_headers):

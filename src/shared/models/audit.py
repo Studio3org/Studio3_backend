@@ -38,6 +38,8 @@ AUDIT_PAYOUT_RELEASED = "payout_released"
 AUDIT_REPORT_RESOLVED = "report_resolved"
 AUDIT_SHIPMENT_CREATED = "shipment_created"
 AUDIT_SHIPMENT_UPDATED = "shipment_updated"
+# Ops confirmed Convelio cancelled the booking of a cancelled order (and recorded any fee).
+AUDIT_CONVELIO_CANCELLED = "convelio_cancelled"
 AUDIT_AUCTION_CANCELLED = "auction_cancelled"
 AUDIT_AUCTION_SETTLED = "auction_settled"
 AUDIT_WINNER_CASCADED = "winner_cascaded"
@@ -76,6 +78,7 @@ AUDIT_ACTIONS = (
     AUDIT_REPORT_RESOLVED,
     AUDIT_SHIPMENT_CREATED,
     AUDIT_SHIPMENT_UPDATED,
+    AUDIT_CONVELIO_CANCELLED,
     AUDIT_ADMIN_LOGIN,
     AUDIT_LEDGER_DRIFT,
     AUDIT_REFUND_NEEDS_REVIEW,

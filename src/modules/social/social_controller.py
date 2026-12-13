@@ -12,6 +12,7 @@ from src.shared.models.user import User
 from src.shared.models.piece import Piece
 from src.shared.models.post import Post
 from src.shared.utils.app_error import AppError
+from src.shared.utils.ids import parse_uuid
 from src.modules.auth.auth_dao import find_user_by_username
 from src.modules.user.user_dao import get_user_by_id
 from src.modules.social import social_dao
@@ -205,7 +206,7 @@ def _toggle_like(target_type: str, target_id: str, like: bool):
     db = SessionLocal()
     try:
         me = get_user_by_id(db, uuid.UUID(g.user["id"]))
-        tid = uuid.UUID(target_id)
+        tid = parse_uuid(target_id, f"{target_type.capitalize()} not found.")
         _require_target(db, target_type, tid)
         q = db.query(Like).filter_by(user_id=me.id, target_type=target_type, target_id=tid)
         if like:
@@ -264,7 +265,7 @@ def save_target(target_type: str, target_id: str):
     db = SessionLocal()
     try:
         me = get_user_by_id(db, uuid.UUID(g.user["id"]))
-        tid = uuid.UUID(target_id)
+        tid = parse_uuid(target_id, f"{target_type.capitalize()} not found.")
         _require_target(db, target_type, tid)
         existing = db.query(Save).filter_by(user_id=me.id, target_type=target_type, target_id=tid).first()
         if existing:
@@ -306,7 +307,7 @@ def unsave_target(target_type: str, target_id: str):
     db = SessionLocal()
     try:
         me = get_user_by_id(db, uuid.UUID(g.user["id"]))
-        tid = uuid.UUID(target_id)
+        tid = parse_uuid(target_id, f"{target_type.capitalize()} not found.")
         _require_target(db, target_type, tid)
         db.query(Save).filter_by(
             user_id=me.id, target_type=target_type, target_id=tid
@@ -424,7 +425,7 @@ def delete_comment(comment_id: str):
 def get_comments(target_type: str, target_id: str, cursor: str | None, limit: int = 50):
     db = SessionLocal()
     try:
-        tid = uuid.UUID(target_id)
+        tid = parse_uuid(target_id, f"{target_type.capitalize()} not found.")
         before = datetime.fromisoformat(cursor) if cursor else None
         viewer_id = uuid.UUID(g.user["id"]) if getattr(g, "user", None) else None
         comments = social_dao.list_comments(
