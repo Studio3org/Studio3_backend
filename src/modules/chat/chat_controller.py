@@ -7,7 +7,6 @@ from flask import request, g
 from sqlalchemy import select
 
 from src.shared.config.database import SessionLocal
-from src.shared.models.user import User
 from src.shared.utils.app_error import AppError
 from src.shared.utils.ids import parse_uuid
 from src.shared.realtime.socketio_instance import socketio
@@ -104,17 +103,27 @@ def find_with_user(username: str):
         db.close()
 
 
-def _inbox_item(db, conversation, me_id) -> dict:
-    """One Messages row: the other person, the last message, unread / muted, the piece."""
-    other_id = chat_dao.other_participant_id(conversation, me_id)
-    other_user = get_user_by_id(db, other_id)
-    last_msg = chat_dao.list_messages(db, conversation.id, limit=1)
-    preview = chat_dao.message_preview(last_msg[0] if last_msg else None)
-    last_sender = last_msg[0].sender_id if last_msg else None
-    return chat_dao.conversation_to_inbox_dict(
-        conversation, me_id, other_user, preview, last_sender_id=last_sender,
-        piece=chat_dao.piece_summary(db, conversation),
-    )
+def _inbox_items(db, conversations, me_id) -> list[dict]:
+    """Messages rows: the other person, the last message, unread / muted, the piece.
+
+    A few queries for the whole page (people, last messages, pieces), not a few per row: a
+    page of 20 chats was ~60 round trips to the database one after another."""
+    other_ids = {c.id: chat_dao.other_participant_id(c, me_id) for c in conversations}
+    people = chat_dao.users_by_ids(db, other_ids.values())
+    last = chat_dao.last_messages(db, other_ids.keys())
+    pieces = chat_dao.piece_summaries(db, conversations)
+    items = []
+    for conversation in conversations:
+        last_msg = last.get(conversation.id)
+        items.append(
+            chat_dao.conversation_to_inbox_dict(
+                conversation, me_id, people.get(other_ids[conversation.id]),
+                chat_dao.message_preview(last_msg),
+                last_sender_id=last_msg.sender_id if last_msg else None,
+                piece=pieces.get(conversation.id),
+            )
+        )
+    return items
 
 
 def list_inbox():
@@ -127,7 +136,7 @@ def list_inbox():
         conversations = chat_dao.list_inbox(db, me_id, limit=limit + 1, before=before)
         has_more = len(conversations) > limit
         conversations = conversations[:limit]
-        items = [_inbox_item(db, conversation, me_id) for conversation in conversations]
+        items = _inbox_items(db, conversations, me_id)
         next_cursor = (
             _encode_cursor(conversations[-1].last_message_at, conversations[-1].id)
             if has_more and conversations
@@ -160,12 +169,10 @@ def search_inbox():
         conversations = chat_dao.search_inbox(db, me_id, query, limit=limit + 1, before=before)
         has_more = len(conversations) > limit
         conversations = conversations[:limit]
-        items = []
-        for conversation in conversations:
-            item = _inbox_item(db, conversation, me_id)
+        items = _inbox_items(db, conversations, me_id)
+        for conversation, item in zip(conversations, items):
             match = chat_dao.newest_match(db, conversation.id, query)
             item["matchPreview"] = chat_dao.match_preview(match.body, query) if match else None
-            items.append(item)
         next_cursor = (
             _encode_cursor(conversations[-1].last_message_at, conversations[-1].id)
             if has_more and conversations
@@ -186,7 +193,7 @@ def list_requests():
         conversations = chat_dao.list_requests(db, me_id, limit=limit + 1, before=before)
         has_more = len(conversations) > limit
         conversations = conversations[:limit]
-        items = [_inbox_item(db, conversation, me_id) for conversation in conversations]
+        items = _inbox_items(db, conversations, me_id)
         next_cursor = (
             _encode_cursor(conversations[-1].last_message_at, conversations[-1].id)
             if has_more and conversations
@@ -197,7 +204,24 @@ def list_requests():
         db.close()
 
 
+def _other_party_stats(db, me_id, other_id) -> tuple[int, int, bool]:
+    """Followers, pieces, and whether I follow them: one round trip, not three."""
+    from src.modules.pieces.pieces_dao import user_pieces_count_query
+
+    followers, pieces, following = db.execute(
+        select(
+            social_dao.followers_count_query(other_id).scalar_subquery(),
+            user_pieces_count_query(other_id).scalar_subquery(),
+            social_dao.follows_query(me_id, other_id).exists(),
+        )
+    ).one()
+    return followers, pieces, bool(following)
+
+
 def get_thread(conversation_id: str):
+    """Opening a chat. Everything is read first and the read mark is written last: the commit
+    expires every loaded row, so reading after it went back to the database for each again.
+    The people (the senders and the other person) come in one query, their numbers in one."""
     cursor = request.args.get("cursor")
     limit = min(int(request.args.get("limit", 50)), 100)
     db = SessionLocal()
@@ -209,31 +233,25 @@ def get_thread(conversation_id: str):
         messages = chat_dao.list_messages(db, conversation.id, limit=limit + 1, before=before)
         has_more = len(messages) > limit
         messages = messages[:limit]
-        sender_ids = {m.sender_id for m in messages}
-        senders = {}
-        if sender_ids:
-            senders = {u.id: u for u in db.execute(select(User).where(User.id.in_(sender_ids))).scalars()}
-        items = [chat_dao.message_to_dict(m, senders.get(m.sender_id)) for m in messages]
-        next_cursor = messages[-1].created_at.isoformat() if has_more and messages else None
-        read_at = chat_dao.mark_read(db, conversation, me_id)
         other_id = chat_dao.other_participant_id(conversation, me_id)
-        _broadcast_conversation_read(conversation.id, me_id, other_id, read_at)
-        other_user = get_user_by_id(db, other_id)
+        people = chat_dao.users_by_ids(db, {m.sender_id for m in messages} | {other_id})
+        items = [chat_dao.message_to_dict(m, people.get(m.sender_id)) for m in messages]
+        next_cursor = messages[-1].created_at.isoformat() if has_more and messages else None
+        other_user = people.get(other_id)
         other_party = None
         other_read = chat_dao.other_party_read_at(conversation, me_id)
         if other_user:
-            from src.modules.pieces.pieces_dao import count_user_pieces
-
+            followers, pieces, following = _other_party_stats(db, me_id, other_user.id)
             other_party = {
                 "id": str(other_user.id),
                 "username": other_user.username,
                 "name": other_user.name,
                 "profilePhotoUrl": other_user.image,
-                "followersCount": social_dao.count_followers(db, other_user.id),
-                "piecesCount": count_user_pieces(db, other_user.id),
-                "isFollowing": social_dao.user_follows(db, me_id, other_user.id),
+                "followersCount": followers,
+                "piecesCount": pieces,
+                "isFollowing": following,
             }
-        return {
+        body = {
             "id": str(conversation.id),
             "otherParty": other_party,
             "otherPartyReadAt": other_read.isoformat() if other_read else None,
@@ -241,7 +259,11 @@ def get_thread(conversation_id: str):
             "muted": chat_dao.is_muted_for(conversation, me_id),
             "piece": chat_dao.piece_summary(db, conversation),
             "messages": {"items": items, "nextCursor": next_cursor},
-        }, 200
+        }
+        conversation_uuid = conversation.id
+        read_at = chat_dao.mark_read(db, conversation, me_id)
+        _broadcast_conversation_read(conversation_uuid, me_id, other_id, read_at)
+        return body, 200
     finally:
         db.close()
 

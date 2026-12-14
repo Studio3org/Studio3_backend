@@ -49,13 +49,16 @@ def user_follows(db: Session, follower_id: Optional[uuid.UUID], following_id: uu
     following yet. See has_pending_request() for the "Requested" button state."""
     if not follower_id:
         return False
-    return db.execute(
-        select(Follow.id).where(
-            Follow.follower_id == follower_id,
-            Follow.following_id == following_id,
-            Follow.status == "accepted",
-        )
-    ).first() is not None
+    return db.execute(follows_query(follower_id, following_id)).first() is not None
+
+
+def follows_query(follower_id: uuid.UUID, following_id: uuid.UUID):
+    """The accepted follow `user_follows` looks for, as a statement to combine with others."""
+    return select(Follow.id).where(
+        Follow.follower_id == follower_id,
+        Follow.following_id == following_id,
+        Follow.status == "accepted",
+    )
 
 
 def has_pending_request(db: Session, follower_id: Optional[uuid.UUID], following_id: uuid.UUID) -> bool:
@@ -71,9 +74,12 @@ def has_pending_request(db: Session, follower_id: Optional[uuid.UUID], following
 
 
 def count_followers(db: Session, user_id: uuid.UUID) -> int:
-    return db.execute(
-        select(func.count(Follow.id)).where(Follow.following_id == user_id, Follow.status == "accepted")
-    ).scalar_one()
+    return db.execute(followers_count_query(user_id)).scalar_one()
+
+
+def followers_count_query(user_id: uuid.UUID):
+    """`count_followers` as a statement to combine with others."""
+    return select(func.count(Follow.id)).where(Follow.following_id == user_id, Follow.status == "accepted")
 
 
 def count_following(db: Session, user_id: uuid.UUID) -> int:

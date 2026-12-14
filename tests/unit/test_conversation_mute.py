@@ -8,9 +8,11 @@ from types import SimpleNamespace
 
 import pytest
 from flask import Flask, g
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from src.modules.chat import chat_controller, chat_dao
-from src.shared.models.chat import Conversation
+from src.shared.models.chat import ChatMessage, Conversation
 from src.shared.utils.app_error import AppError
 
 ME = uuid.uuid4()
@@ -72,14 +74,24 @@ def test_the_list_says_muted_and_still_unread():
     assert other["muted"] is False
 
 
-def test_a_muted_conversation_is_left_out_of_the_unread_badge(monkeypatch):
-    loud, quiet = _conversation(), _conversation()
-    quiet.participant_one_muted_at = datetime.now(timezone.utc)
-    db = _Session([loud, quiet])
-    monkeypatch.setattr(chat_dao, "list_messages", lambda *_a, **_k: [SimpleNamespace(sender_id=THEM)])
-    assert chat_dao.count_unread_inbox(db, ME) == 1
-    quiet.participant_one_muted_at = None
-    assert chat_dao.count_unread_inbox(db, ME) == 2
+def test_a_muted_conversation_is_left_out_of_the_unread_badge():
+    # The badge is one SQL query now (test_chat_load_queries.py): run it, on SQLite.
+    engine = create_engine("sqlite://")
+    Conversation.__table__.create(engine)
+    ChatMessage.__table__.create(engine)
+    with Session(engine) as db:
+        loud, quiet = _conversation(), _conversation()
+        quiet.participant_two_id = uuid.uuid4()  # one chat per pair of people
+        quiet.participant_one_muted_at = datetime.now(timezone.utc)
+        for c in (loud, quiet):
+            db.add(c)
+            db.add(ChatMessage(conversation_id=c.id, sender_id=c.participant_two_id, body="Hi",
+                               created_at=c.last_message_at))
+        db.commit()
+        assert chat_dao.count_unread_inbox(db, ME) == 1
+        quiet.participant_one_muted_at = None
+        db.commit()
+        assert chat_dao.count_unread_inbox(db, ME) == 2
 
 
 def test_no_push_for_a_muted_recipient(monkeypatch):

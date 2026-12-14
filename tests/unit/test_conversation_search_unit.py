@@ -92,8 +92,10 @@ def search(monkeypatch):
             lambda _db, conversation_id, _q: matches.get(conversation_id),
         )
         monkeypatch.setattr(
-            chat_controller, "_inbox_item",
-            lambda _db, conversation, _me: {"id": str(conversation.id), "preview": "last"},
+            chat_controller, "_inbox_items",
+            lambda _db, conversations, _me: [
+                {"id": str(c.id), "preview": "last"} for c in conversations
+            ],
         )
         with Flask(__name__).test_request_context(query_string=args):
             g.user = {"id": str(ME)}

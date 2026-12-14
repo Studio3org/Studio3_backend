@@ -3,12 +3,13 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import select, or_, and_, tuple_, case
+from sqlalchemy import select, or_, and_, tuple_, case, func
 from sqlalchemy.orm import Session
 
 from src.shared.models.block import Block
 from src.shared.models.chat import Conversation, ChatMessage
 from src.shared.models.piece import Piece
+from src.shared.models.piece_media import PieceMedia
 from src.shared.models.user import User
 from src.shared.storage.s3_service import validate_user_media_url
 from src.shared.utils.app_error import AppError
@@ -269,6 +270,82 @@ def list_messages(
     )
 
 
+def last_messages(db: Session, conversation_ids) -> dict:
+    """The newest message of each conversation, by conversation id, in one query (Postgres
+    `DISTINCT ON`), for lists that would otherwise ask once per row."""
+    ids = list(set(conversation_ids))
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(ChatMessage)
+        .where(ChatMessage.conversation_id.in_(ids))
+        .distinct(ChatMessage.conversation_id)
+        .order_by(ChatMessage.conversation_id, ChatMessage.created_at.desc(), ChatMessage.id.desc())
+    ).scalars().all()
+    return {m.conversation_id: m for m in rows}
+
+
+def users_by_ids(db: Session, user_ids) -> dict:
+    """Users by id, in one query."""
+    ids = [i for i in set(user_ids) if i is not None]
+    if not ids:
+        return {}
+    return {u.id: u for u in db.execute(select(User).where(User.id.in_(ids))).scalars()}
+
+
+def _first_photos(db: Session, piece_ids) -> dict:
+    """The first photo of each piece, by piece id, in one query: the picture of a piece whose
+    cover is a video (see `piece_cover_url`)."""
+    ids = list(set(piece_ids))
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(PieceMedia.piece_id, PieceMedia.media_url)
+        .where(PieceMedia.piece_id.in_(ids), PieceMedia.media_type == "image")
+        .distinct(PieceMedia.piece_id)
+        .order_by(PieceMedia.piece_id, PieceMedia.sort_order)
+    ).all()
+    return {piece_id: url for piece_id, url in rows}
+
+
+def _piece_summary_dict(piece: Piece, artist: Optional[User], cover: Optional[str]) -> dict:
+    return {
+        "id": str(piece.id),
+        "title": piece.title,
+        "imageUrl": cover,
+        "priceCents": piece.price_cents if piece.is_for_sale else None,
+        "artistUsername": artist.username if artist else None,
+    }
+
+
+def _is_video(piece: Piece) -> bool:
+    return (piece.media_type or "image") == "video"
+
+
+def piece_summaries(db: Session, conversations) -> dict:
+    """`piece_summary` for many conversations, by conversation id, in at most three queries
+    whatever their number. A conversation with no piece, or a deleted one, is left out."""
+    wanted = {c.id: c.piece_id for c in conversations if getattr(c, "piece_id", None)}
+    if not wanted:
+        return {}
+    pieces = {
+        p.id: p
+        for p in db.execute(
+            select(Piece).where(Piece.id.in_(set(wanted.values())), Piece.deleted_at.is_(None))
+        ).scalars()
+    }
+    artists = users_by_ids(db, (p.user_id for p in pieces.values()))
+    photos = _first_photos(db, (p.id for p in pieces.values() if _is_video(p)))
+    out = {}
+    for conversation_id, piece_id in wanted.items():
+        piece = pieces.get(piece_id)
+        if piece is None:
+            continue
+        cover = photos.get(piece.id) if _is_video(piece) else piece.media_url
+        out[conversation_id] = _piece_summary_dict(piece, artists.get(piece.user_id), cover)
+    return out
+
+
 def mark_read(db: Session, conversation: Conversation, reader_id: uuid.UUID) -> datetime:
     """Mark conversation read for reader; returns the new read_at timestamp."""
     now = utc_now()
@@ -302,14 +379,7 @@ def piece_summary(db: Session, conversation: Conversation) -> Optional[dict]:
         return None
     from src.modules.notifications.notifications_dao import piece_cover_url
 
-    artist = db.get(User, piece.user_id)
-    return {
-        "id": str(piece.id),
-        "title": piece.title,
-        "imageUrl": piece_cover_url(db, piece),
-        "priceCents": piece.price_cents if piece.is_for_sale else None,
-        "artistUsername": artist.username if artist else None,
-    }
+    return _piece_summary_dict(piece, db.get(User, piece.user_id), piece_cover_url(db, piece))
 
 
 def is_muted_for(conversation: Conversation, user_id: uuid.UUID) -> bool:
@@ -358,24 +428,30 @@ def is_unread_for(
 
 def count_unread_inbox(db: Session, user_id: uuid.UUID) -> int:
     """Count open conversations with unread messages from the other party. Muted ones are left
-    out (they still show unread in the list)."""
-    conversations = list(
-        db.execute(
-            select(Conversation).where(
-                or_(Conversation.participant_one_id == user_id, Conversation.participant_two_id == user_id),
-                Conversation.status == "open",
-            )
-        ).scalars().all()
+    out (they still show unread in the list).
+
+    One query, whatever the number of chats: the same rule as `is_muted_for` and
+    `is_unread_for`, in SQL."""
+    mine = Conversation.participant_one_id == user_id
+    my_read_at = case((mine, Conversation.participant_one_read_at), else_=Conversation.participant_two_read_at)
+    my_muted_at = case((mine, Conversation.participant_one_muted_at), else_=Conversation.participant_two_muted_at)
+    last_sender = (
+        select(ChatMessage.sender_id)
+        .where(ChatMessage.conversation_id == Conversation.id)
+        .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+        .limit(1)
+        .correlate(Conversation)
+        .scalar_subquery()
     )
-    total = 0
-    for conversation in conversations:
-        if is_muted_for(conversation, user_id):
-            continue
-        last = list_messages(db, conversation.id, limit=1)
-        last_sender = last[0].sender_id if last else None
-        if is_unread_for(conversation, user_id, last_sender):
-            total += 1
-    return total
+    return db.execute(
+        select(func.count(Conversation.id)).where(
+            or_(Conversation.participant_one_id == user_id, Conversation.participant_two_id == user_id),
+            Conversation.status == "open",
+            my_muted_at.is_(None),
+            or_(last_sender.is_(None), last_sender != user_id),
+            or_(my_read_at.is_(None), Conversation.last_message_at > my_read_at),
+        )
+    ).scalar_one()
 
 
 def conversation_to_inbox_dict(

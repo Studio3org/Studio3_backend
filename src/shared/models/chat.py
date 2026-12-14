@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, String, Text, ForeignKey, UniqueConstraint, CheckConstraint
+from sqlalchemy import Column, DateTime, String, Text, ForeignKey, UniqueConstraint, CheckConstraint, Index
 from sqlalchemy.dialects.postgresql import UUID
 
 from src.shared.config.database import Base
@@ -59,4 +59,6 @@ class ChatMessage(Base):
             "body IS NOT NULL OR image_url IS NOT NULL OR video_url IS NOT NULL",
             name="ck_chat_messages_has_content",
         ),
+        # A chat's newest messages, and each chat's last one, read off the index (066).
+        Index("ix_chat_messages_conversation_created", "conversation_id", "created_at", "id"),
     )

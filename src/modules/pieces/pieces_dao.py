@@ -39,13 +39,18 @@ def list_user_pieces(
 
 
 def count_user_pieces(db: Session, user_id: uuid.UUID, include_drafts: bool = False) -> int:
+    return db.execute(user_pieces_count_query(user_id, include_drafts)).scalar_one()
+
+
+def user_pieces_count_query(user_id: uuid.UUID, include_drafts: bool = False):
+    """`count_user_pieces` as a statement to combine with others."""
     q = select(func.count(Piece.id)).where(
         Piece.user_id == user_id,
         Piece.deleted_at.is_(None),
     )
     if not include_drafts:
         q = q.where(Piece.status != "draft")
-    return db.execute(q).scalar_one()
+    return q
 
 
 def list_saved_pieces(db: Session, user_id: uuid.UUID) -> list[Piece]:
