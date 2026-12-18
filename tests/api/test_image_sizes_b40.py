@@ -152,3 +152,22 @@ def test_the_upload_presign_queues_nothing_so_the_photo_is_made_first_time(db, c
     db.expire_all()
     row = db.get(MediaSize, key)
     assert (row.status, row.attempts) == ("done", 1)
+
+
+def test_an_avatar_made_before_the_160_gets_it_and_keeps_its_sizes_meanwhile(db, client):
+    """B54: profile photos also get a 160 copy. One made with only 480 and 1080 is made again
+    the next time it's shown, and its 480 and 1080 are still returned while that happens."""
+    owner = make_user(db, seller=True)
+    key = f"{owner.username}/profile/avatar-0123456789ab.jpg"
+    url = _store(key, 1200, 1200)
+    image_sizes.make_sizes(key)
+    row = db.get(MediaSize, key)
+    row.sizes = {k: v for k, v in row.sizes.items() if k != "160"}  # as made before B54
+    owner.image = url
+    db.commit()
+
+    first = client.get(f"/api/user/{owner.username}").get_json()
+    assert sorted(first["imageSizes"][url]) == ["1080", "480"], "the old copies, not nothing"
+
+    second = client.get(f"/api/user/{owner.username}").get_json()
+    assert sorted(second["imageSizes"][url]) == ["1080", "160", "480"]

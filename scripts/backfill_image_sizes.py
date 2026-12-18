@@ -1,4 +1,5 @@
-"""Make the 480 and 1080 wide versions of photos uploaded before B40 shipped.
+"""Make the 480 and 1080 wide versions of photos uploaded before B40 shipped (and the 160 of
+profile photos made before B54).
 
 New photos don't need this: the first response that carries one queues it
 (src/shared/storage/image_sizes.py). This goes over the whole bucket (or the local media
@@ -67,8 +68,11 @@ def main() -> int:
         for key in original_keys():
             counts["seen"] += 1
             row = db.get(MediaSize, key)
-            if row is not None and (row.status in (SIZE_DONE, SIZE_SKIPPED)
-                                    or (row.status == SIZE_FAILED and not args.retry_failed)):
+            # Done, unless a width was added since (a profile photo's 160, B54).
+            if row is not None and (
+                (row.status in (SIZE_DONE, SIZE_SKIPPED) and not image_sizes.missing_widths(row))
+                or (row.status == SIZE_FAILED and not args.retry_failed)
+            ):
                 counts["already"] += 1
                 continue
             if args.dry_run:

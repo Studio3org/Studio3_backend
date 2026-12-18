@@ -165,3 +165,72 @@ def test_locally_photos_are_made_beside_the_request_not_inside_it(monkeypatch):
 
     assert done.wait(5)
     assert made == ["amara/pieces/p/original.jpg"], "on the local pool, not the job queue"
+
+
+# --- B54: a 160 copy of profile photos, for avatars --------------------------------------------
+
+def _row(key, status, width, sizes):
+    from src.shared.models.media_size import MediaSize
+
+    return MediaSize(key=key, status=status, attempts=1, width=width, height=width, sizes=sizes)
+
+
+def test_profile_photos_also_get_a_160_copy_and_nothing_else_does():
+    assert image_sizes.widths_for("amara/profile/avatar-0123456789ab.jpg") == (160, 480, 1080)
+    for key in ("amara/pieces/p1/original.jpg", "amara/posts/x/original.png",
+                "amara/cover/banner-0123456789ab.jpg", "amara/events/e/original.jpg"):
+        assert image_sizes.widths_for(key) == (480, 1080), key
+    made, _ = image_sizes.render_sizes(_photo(1000, 1000), image_sizes.widths_for("amara/profile/avatar.jpg"))
+    assert sorted(made) == [160, 480]
+    assert _open(made[160]).size == (160, 160)
+
+
+def test_a_profile_photo_made_before_the_160_lacks_it_and_nothing_else_does():
+    from src.shared.models.media_size import SIZE_DONE, SIZE_FAILED, SIZE_PENDING, SIZE_SKIPPED
+
+    avatar = "amara/profile/avatar-0123456789ab.jpg"
+    old = {"480": f"{avatar}@480-aaaaaaaa.jpg", "1080": f"{avatar}@1080-aaaaaaaa.jpg"}
+    assert image_sizes.missing_widths(_row(avatar, SIZE_DONE, 2000, old)) == [160]
+    assert image_sizes.missing_widths(_row(avatar, SIZE_SKIPPED, 400, None)) == [160], "too small for 480 once"
+    assert image_sizes.missing_widths(_row(avatar, SIZE_SKIPPED, 150, None)) == [], "already smaller than 160"
+    assert image_sizes.missing_widths(_row(avatar, SIZE_DONE, 2000, {"160": "x", **old})) == []
+    assert image_sizes.missing_widths(_row(avatar, SIZE_PENDING, 2000, old)) == [], "being made"
+    assert image_sizes.missing_widths(_row(avatar, SIZE_FAILED, 2000, old)) == [], "retried by the failure rule"
+    assert image_sizes.missing_widths(_row("amara/pieces/p/original.jpg", SIZE_DONE, 2000, old)) == []
+
+
+class _Session:
+    def __init__(self, row):
+        self.row, self.commits = row, 0
+
+    def get(self, model, key):
+        return self.row if self.row and self.row.key == key else None
+
+    def commit(self):
+        self.commits += 1
+
+    def close(self):
+        pass
+
+
+def test_the_job_makes_an_old_avatar_again_with_the_160(monkeypatch):
+    from src.shared.config import database
+    from src.shared.models.media_size import SIZE_DONE
+
+    avatar = "amara/profile/avatar-0123456789ab.jpg"
+    row = _row(avatar, SIZE_DONE, 1000, {"480": "old-480"})
+    session = _Session(row)
+    written = {}
+    monkeypatch.setattr(database, "SessionLocal", lambda: session)
+    monkeypatch.setattr(image_sizes, "_read", lambda key: _photo(1000, 1000))
+    monkeypatch.setattr(image_sizes, "_write", lambda key, data: written.__setitem__(key, data))
+
+    image_sizes.make_sizes(avatar)
+
+    assert row.status == SIZE_DONE and sorted(row.sizes) == ["160", "480"]
+    assert sorted(int(k.split("@")[1].split("-")[0]) for k in written) == [160, 480]
+    assert session.commits == 1
+
+    written.clear()
+    image_sizes.make_sizes(avatar)
+    assert written == {}, "has every width now: left alone"

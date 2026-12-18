@@ -2,7 +2,8 @@
 
 Photos go from the phone straight to S3 on a presigned PUT, so the API only ever learns an
 upload's URL, and kept only the original: a feed tile 180 points wide downloaded the whole
-1920 pixel photo. Each photo now also gets a **480** and a **1080** pixel wide JPEG.
+1920 pixel photo. Each photo now also gets a **480** and a **1080** pixel wide JPEG, and a
+profile photo a **160** too, for avatars (B54; ones made before are made again when next seen).
 
 * **Made** in the background (`make_sizes`, through `jobs.dispatch`), the first time a response
   carries the photo: the response notes the ones it hasn't seen (one `media_sizes` row each,
@@ -47,6 +48,9 @@ from src.shared.utils.logger import get_logger
 logger = get_logger(__name__)
 
 WIDTHS = (480, 1080)
+# Profile photos are mostly drawn as small circles (~40 points, ~120 pixels on a 3x phone):
+# the 480 copy was ~37 KB where 160 is ~5 KB, and a feed or chat list shows a dozen of them.
+PROFILE_WIDTHS = (160, *WIDTHS)
 JPEG_QUALITY = 80
 MAX_ATTEMPTS = 3
 # A failed photo is tried again on a later response, this long after the last try.
@@ -95,6 +99,21 @@ def _missing_table(exc: Exception) -> bool:
 
 def is_original_key(key: str) -> bool:
     return bool(key) and _ORIGINAL_KEY.match(key) is not None
+
+
+def widths_for(key: str) -> tuple[int, ...]:
+    """The copies a photo gets: profile photos one more, small, for avatars."""
+    match = _ORIGINAL_KEY.match(key or "")
+    return PROFILE_WIDTHS if match and match.group(1).lower() == "profile" else WIDTHS
+
+
+def missing_widths(row: MediaSize) -> list[int]:
+    """Copies a finished photo should have and doesn't: a width added after it was made
+    (PROFILE_WIDTHS' 160). Only ones narrower than the photo; none while it isn't finished."""
+    if row.status not in (SIZE_DONE, SIZE_SKIPPED) or not row.width:
+        return []
+    have = row.sizes or {}
+    return [w for w in widths_for(row.key) if w < row.width and str(w) not in have]
 
 
 def size_key(key: str, width: int, digest: str) -> str:
@@ -203,10 +222,13 @@ def _lookup(found: dict[str, str], base: str) -> dict[str, dict[str, str]]:
     db = SessionLocal()
     try:
         rows = {r.key: r for r in db.execute(select(MediaSize).where(MediaSize.key.in_(keys))).scalars()}
-        sizes = {key: dict(row.sizes) for key, row in rows.items() if row.status == SIZE_DONE and row.sizes}
+        # A row's sizes are only ever set once those files are written, so they're served
+        # while a photo is made again for a new width (or that try failed).
+        sizes = {key: dict(row.sizes) for key, row in rows.items() if row.sizes}
         now = _now()
         missing = sorted(keys - rows.keys())[:MAX_KEYS_PER_RESPONSE]
         stale = [key for key, row in rows.items() if _is_stale(row, now)]
+        upgrade = [key for key, row in rows.items() if missing_widths(row)]
         queue: list[str] = []
         if missing:
             # ON CONFLICT: two responses seeing the same new photo queue it once.
@@ -224,7 +246,14 @@ def _lookup(found: dict[str, str], base: str) -> dict[str, dict[str, str]]:
                 .values(status=SIZE_PENDING, updated_at=now)
                 .returning(MediaSize.key)
             ).scalars().all()
-        if missing or stale:
+        if upgrade:
+            queue += db.execute(
+                update(MediaSize)
+                .where(MediaSize.key.in_(upgrade), MediaSize.status.in_((SIZE_DONE, SIZE_SKIPPED)))
+                .values(status=SIZE_PENDING, updated_at=now)
+                .returning(MediaSize.key)
+            ).scalars().all()
+        if missing or stale or upgrade:
             db.commit()
     finally:
         db.close()
@@ -239,8 +268,10 @@ def _lookup(found: dict[str, str], base: str) -> dict[str, dict[str, str]]:
 
 # --- making them --------------------------------------------------------------------------------
 
-def render_sizes(original: bytes) -> tuple[dict[int, bytes], tuple[int, int]]:
-    """The JPEGs for each width narrower than the photo, and the photo's size upright."""
+def render_sizes(
+    original: bytes, widths: tuple[int, ...] = WIDTHS
+) -> tuple[dict[int, bytes], tuple[int, int]]:
+    """The JPEGs for each of [widths] narrower than the photo, and the photo's size upright."""
     from PIL import Image, ImageOps
 
     with Image.open(io.BytesIO(original)) as opened:
@@ -255,7 +286,7 @@ def render_sizes(original: bytes) -> tuple[dict[int, bytes], tuple[int, int]]:
         elif image.mode != "RGB":
             image = image.convert("RGB")
         made: dict[int, bytes] = {}
-        for target in WIDTHS:
+        for target in widths:
             if target >= width:
                 continue
             small = image.resize((target, max(1, round(height * target / width))), Image.Resampling.LANCZOS)
@@ -310,7 +341,7 @@ def _delete(keys: list[str]) -> None:
 
 def make_sizes(key: str) -> None:
     """Make one photo's small versions. Safe to run twice (jobs may be delivered again): a
-    photo already done or skipped is left alone."""
+    photo already done or skipped is left alone, unless a width was added since."""
     from src.shared.config.database import SessionLocal
 
     if not is_original_key(key):
@@ -321,14 +352,14 @@ def make_sizes(key: str) -> None:
         if row is None:
             row = MediaSize(key=key, status=SIZE_PENDING, attempts=0)
             db.add(row)
-        elif row.status in (SIZE_DONE, SIZE_SKIPPED):
+        elif row.status in (SIZE_DONE, SIZE_SKIPPED) and not missing_widths(row):
             return
         row.attempts = (row.attempts or 0) + 1
         try:
             original = _read(key)
             if original is None:
                 raise FileNotFoundError(key)
-            made, (width, height) = render_sizes(original)
+            made, (width, height) = render_sizes(original, widths_for(key))
             digest = hashlib.sha1(original).hexdigest()
             sizes = {}
             for target, data in made.items():
