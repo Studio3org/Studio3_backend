@@ -387,6 +387,9 @@ def order_to_dict(
         "id": str(order.id),
         "buyerId": str(order.buyer_id),
         "sellerId": str(order.seller_id),
+        # Set only once that person's account has been deleted: the name they had.
+        "buyerName": order.buyer_name_snapshot,
+        "sellerName": order.seller_name_snapshot,
         "status": order.status,
         "shippingMethod": order.shipping_method,
         "shippingAddress": order.shipping_address_snapshot,

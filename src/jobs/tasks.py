@@ -145,3 +145,12 @@ def flag_stale_shipments() -> None:
     from src.modules.shipping.shipping_jobs import flag_stale_shipments as run
 
     _run("stale-shipments", run)
+
+
+@celery_app.task(name="accounts.delete_due")
+def delete_due_accounts() -> None:
+    """Day 30 of "Delete account": the 3-day reminder, the deletion itself, and retrying the
+    clean-up (Stripe, media) that could not finish (src/modules/user/account_purge.py)."""
+    from src.modules.user.account_purge import run_due as run
+
+    _run("account-deletions", run)

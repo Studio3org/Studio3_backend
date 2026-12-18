@@ -474,6 +474,9 @@ def person_fields(user: User) -> dict:
     """The other person / a sender, as a chat shows them."""
     if getattr(user, "hidden_at", None) is not None:
         return {"username": None, "name": HIDDEN_PERSON_NAME, "profilePhotoUrl": None}
+    if getattr(user, "deleted_at", None) is not None:
+        # Deleted for good: kept in the other person's chat, with no profile to open.
+        return {"username": None, "name": "Deleted account", "profilePhotoUrl": None}
     return {"username": user.username, "name": user.name, "profilePhotoUrl": user.image}
 
 

@@ -270,6 +270,8 @@ def convelio_cancelled(order_id: str):
 # --- queues ------------------------------------------------------------------------------
 
 def list_disputes():
+    from src.modules.user import account_purge
+
     db = SessionLocal()
     try:
         return {
@@ -285,6 +287,8 @@ def list_disputes():
                 ser.attention_shipment_row(s)
                 for s in admin_dao.list_shipments_needing_attention(db)
             ],
+            # Deletions waiting on something, and clean-ups left to retry (18 Dec 2026).
+            "accounts": account_purge.held_or_pending(db),
         }, 200
     finally:
         db.close()

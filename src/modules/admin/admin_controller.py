@@ -150,6 +150,8 @@ def _parse_uuid(raw: str):
 
 
 def disputes_queue():
+    from src.modules.user import account_purge
+
     db = SessionLocal()
     try:
         status = request.args.get("status", "open") or None
@@ -162,6 +164,7 @@ def disputes_queue():
             event_payouts=admin_dao.list_event_payouts_needing_attention(db),
             host_debts=admin_dao.list_open_host_debts(db),
             shipments=admin_dao.list_shipments_needing_attention(db),
+            accounts=account_purge.held_or_pending(db),
             cancel_view=cancellation.view,
             claim_view=damage_claims.view,
             open_count=admin_dao.count_open_disputes(db),

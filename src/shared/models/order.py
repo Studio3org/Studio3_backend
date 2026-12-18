@@ -49,6 +49,10 @@ class Order(Base):
     # Denormalized copy of the chosen Address's fields at order time — NOT a FK, so
     # later edits to the saved address never change historical orders.
     shipping_address_snapshot = Column(JSONB, nullable=False)
+    # Written when a party's account is deleted for good (day 30): the name and handle they had,
+    # because order and payment records keep the real name (tax records, refunds).
+    buyer_name_snapshot = Column(String(300), nullable=True)
+    seller_name_snapshot = Column(String(300), nullable=True)
     artwork_cents = Column(Integer, nullable=False)
     shipping_cents = Column(Integer, nullable=False)
     tax_cents = Column(Integer, nullable=False)

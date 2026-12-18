@@ -99,6 +99,12 @@ class User(Base):
     leave_reason = Column(String(32), nullable=True)
     # A seller who left: {"pieceIds": [...]} — what was for sale then, for "Put back on sale?".
     seller_return = Column(JSONB, nullable=True)
+    # Day 30 (account_purge): the 3-day reminder, what is left to clean up after the delete
+    # (a Stripe account or customer, media; retried daily and listed in admin), and when the
+    # clean-up finished.
+    deletion_reminded_at = Column(DateTime(timezone=True), nullable=True)
+    purge_pending = Column(JSONB, nullable=True)
+    purge_finished_at = Column(DateTime(timezone=True), nullable=True)
     # Terms of Use / EULA acceptance (App Store guideline 1.2). Null for accounts that
     # predate the terms — the client prompts those to accept before they can keep posting.
     terms_accepted_at = Column(DateTime(timezone=True), nullable=True)

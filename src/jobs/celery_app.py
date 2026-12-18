@@ -121,6 +121,12 @@ celery_app.conf.update(
             "task": "ledger.reconcile",
             "schedule": crontab(hour=4, minute=0),
         },
+        "account-deletions": {
+            "task": "accounts.delete_due",
+            # Daily: deletes accounts whose 30 days are up, sends the 3-day reminders, and
+            # retries any Stripe or media clean-up that failed.
+            "schedule": crontab(hour=2, minute=30),
+        },
         "saves-and-follows-summary": {
             "task": "notifications.daily_summary",
             # Once a day. Accounts have no time zone yet, so one fixed time for everyone:

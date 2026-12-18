@@ -21,7 +21,7 @@ def find_user_by_username(db: Session, username: str, include_hidden: bool = Fal
     is not found unless `include_hidden` (sign-in, unblocking)."""
     stmt = select(User).where(User.username == username)
     if not include_hidden:
-        stmt = stmt.where(User.hidden_at.is_(None))
+        stmt = stmt.where(User.hidden_at.is_(None), User.deleted_at.is_(None))
     return db.execute(stmt).scalar_one_or_none()
 
 

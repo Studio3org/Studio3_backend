@@ -63,6 +63,9 @@ def order_full(detail: dict) -> dict:
         "shippingAddress": order.shipping_address_snapshot,
         "buyer": person(detail.get("buyer")),
         "seller": person(detail.get("seller")),
+        # The real names of a party whose account has since been deleted.
+        "buyerNameSnapshot": detail["order"].buyer_name_snapshot if detail.get("order") is not None else None,
+        "sellerNameSnapshot": detail["order"].seller_name_snapshot if detail.get("order") is not None else None,
         "pieces": [
             _fields(p, "id", "title", "status", "price_cents", "image_url")
             for p in detail.get("pieces") or []

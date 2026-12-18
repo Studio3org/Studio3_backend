@@ -129,15 +129,13 @@ def test_day_30_anonymizes_the_account_and_records_it(db):
     assert anonymized.account_state == "deleted"
 
 
-def test_day_30_deletes_a_live_piece(db):
+def test_day_30_deletes_a_live_piece_outright(db):
     user = _user_with_password(db)
-    piece = make_piece(db, user, status="live", is_for_sale=False)
+    piece_id = make_piece(db, user, status="live", is_for_sale=False).id
 
     _purge(db, user)
 
-    stored = db.get(Piece, piece.id)
-    assert stored.status == "deleted"
-    assert stored.deleted_at is not None
+    assert db.get(Piece, piece_id) is None
 
 
 def test_day_30_leaves_a_sold_piece_alone(db):
@@ -152,15 +150,13 @@ def test_day_30_leaves_a_sold_piece_alone(db):
     assert stored.deleted_at is None
 
 
-def test_day_30_deletes_a_scene(db):
+def test_day_30_deletes_a_scene_outright(db):
     user = _user_with_password(db)
-    post = _make_post(db, user)
+    post_id = _make_post(db, user).id
 
     _purge(db, user)
 
-    stored = db.get(Post, post.id)
-    assert stored.deleted_at is not None
-    assert stored.status == "deleted"
+    assert db.get(Post, post_id) is None
 
 
 def test_day_30_removes_a_draft_event(db):

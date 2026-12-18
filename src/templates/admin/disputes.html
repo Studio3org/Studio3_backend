@@ -210,4 +210,28 @@
     </tbody>
   </table>
 </div>
+
+<div class="panel table-scroll">
+  <h2 style="font-size:15px;margin-top:0;">Account deletions that need a look ({{ accounts|length }})</h2>
+  <p class="muted" style="margin-top:0;">
+    A deletion waiting because something is still in progress (it is tried again daily), or a
+    deleted account whose Stripe payout account, Stripe customer or media files could not be
+    removed yet (also retried daily).
+  </p>
+  <table>
+    <thead><tr><th>Account</th><th>What</th><th>Since</th><th>Detail</th></tr></thead>
+    <tbody>
+      {% for a in accounts %}
+      <tr>
+        <td>{{ a.name }} <span class="mono muted">@{{ a.username }}</span></td>
+        <td>{% if a.kind == 'deletion_held' %}Deletion waiting{% else %}Clean-up left{% endif %}</td>
+        <td class="muted">{{ a.since[:10] }}</td>
+        <td style="color:var(--danger);">{{ a.detail[:240] }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="muted">None.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% endblock %}
