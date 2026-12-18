@@ -82,6 +82,69 @@ def delete_account():
     return _ok("Account deleted.", data, status)
 
 
+@user_bp.post("/me/delete")
+@auth_required
+@async_handler
+def request_deletion():
+    """Hide the account now; deleted for good after 30 days unless they come back."""
+    data, status = auth_controller.delete_account()
+    return _ok("Your account will be deleted in 30 days.", data, status)
+
+
+@user_bp.post("/me/deactivate")
+@auth_required
+@async_handler
+def deactivate_account():
+    """Hide the account until they log back in."""
+    data, status = auth_controller.deactivate_account()
+    return _ok("Account deactivated.", data, status)
+
+
+@user_bp.get("/me/seller-return")
+@auth_required
+@async_handler
+def seller_return():
+    """After coming back: the pieces that were for sale when they left."""
+    from src.modules.pieces.pieces_dao import piece_to_dict
+    from src.modules.user import account_lifecycle
+    from src.shared.config.database import SessionLocal
+    from src.shared.models.user import User
+
+    db = SessionLocal()
+    try:
+        user = db.get(User, uuid.UUID(g.user["id"]))
+        pieces = account_lifecycle.seller_return_pieces(db, user) if user.seller_return is not None else []
+        sr = user.seller_return or {}
+        return _ok("OK", {
+            "pending": user.seller_return is not None,
+            "pieces": [piece_to_dict(p) for p in pieces],
+            "auctions": len(sr.get("auctionPieceIds") or []),
+        }, 200)
+    finally:
+        db.close()
+
+
+@user_bp.post("/me/seller-return")
+@auth_required
+@async_handler
+def answer_seller_return():
+    """"Keep selling?" (keepSelling) and "Put your pieces back on sale?" (relist)."""
+    from src.modules.user import account_lifecycle
+    from src.shared.config.database import SessionLocal
+    from src.shared.models.user import User
+
+    body = request.get_json() or {}
+    db = SessionLocal()
+    try:
+        user = db.get(User, uuid.UUID(g.user["id"]))
+        result = account_lifecycle.answer_seller_return(
+            db, user, bool(body.get("keepSelling")), bool(body.get("relist"))
+        )
+        return _ok("OK", result, 200)
+    finally:
+        db.close()
+
+
 @user_bp.post("/me/email/request-change")
 @auth_required
 @async_handler
@@ -322,7 +385,16 @@ def deletion_check():
     try:
         user = db.get(User, uuid.UUID(g.user["id"]))
         blockers = account_rules.deletion_blockers(db, user)
-        return _ok("OK", {"canDelete": not blockers, "blockers": blockers}, 200)
+        from src.modules.user.account_lifecycle import next_deactivation_at
+
+        again = next_deactivation_at(user)
+        return _ok("OK", {
+            "canDelete": not blockers,
+            "blockers": blockers,
+            # Deactivating asks the same list, and is allowed once a week.
+            "canDeactivate": not blockers and again is None,
+            "canDeactivateAt": again.isoformat() if again else None,
+        }, 200)
     finally:
         db.close()
 

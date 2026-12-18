@@ -53,6 +53,10 @@ AUDIT_EVENT_UNFEATURED = "event_unfeatured"
 # operator can still see who this was.
 AUDIT_ACCOUNT_DELETED = "account_deleted"
 AUDIT_ADMIN_LOGIN = "admin_login"
+# Deactivate / delete with 30 days to come back (18 Dec 2026).
+AUDIT_ACCOUNT_DEACTIVATED = "account_deactivated"
+AUDIT_ACCOUNT_DELETION_REQUESTED = "account_deletion_requested"
+AUDIT_ACCOUNT_RESTORED = "account_restored"
 # Written by the nightly reconciliation when the ledger and Stripe disagree. Recorded rather
 # than only logged because drift is often investigated days later, and Render's logs are gone
 # by then.
@@ -75,6 +79,9 @@ AUDIT_ACTIONS = (
     AUDIT_EVENT_FEATURED,
     AUDIT_EVENT_UNFEATURED,
     AUDIT_ACCOUNT_DELETED,
+    AUDIT_ACCOUNT_DELETION_REQUESTED,
+    AUDIT_ACCOUNT_DEACTIVATED,
+    AUDIT_ACCOUNT_RESTORED,
     AUDIT_REPORT_RESOLVED,
     AUDIT_SHIPMENT_CREATED,
     AUDIT_SHIPMENT_UPDATED,

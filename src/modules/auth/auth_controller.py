@@ -31,7 +31,7 @@ from src.shared.utils.rate_limit import rate_limit_ip
 from src.shared.username.constants import RATE_CHECK_PER_IP, RATE_REGISTER_PER_IP
 from src.shared.username.normalize import normalize
 from src.shared.username.availability import check_availability, invalidate_username_cache
-from src.shared.notification.email_service import send_email
+from src.shared.notification.email_service import send_account_email as send_email  # account emails reach hidden accounts too
 from src.shared.templates.otp_template import get_otp_html
 from src.modules.auth.auth_dao import (
     find_user_by_email,
@@ -261,7 +261,7 @@ def otp_verify():
         login_lock.clear(user.id)
         if _accepted_terms(body):
             _record_terms_acceptance(db, user)
-        return _issue_session_and_tokens(user, request)
+        return _sign_in(db, user)
     finally:
         db.close()
 
@@ -361,7 +361,7 @@ def login():
             norm = normalize(identifier_raw)
             if not norm.ok or not norm.normalized:
                 raise AppError(INVALID_CREDENTIALS, 401)
-            user, _ = find_user_by_username_or_history(db, norm.normalized)
+            user, _ = find_user_by_username_or_history(db, norm.normalized, include_hidden=True)
 
         if not user or not user.password or user.deleted_at:
             raise AppError(INVALID_CREDENTIALS, 401)
@@ -376,7 +376,58 @@ def login():
         login_lock.clear(user.id)
         if _accepted_terms(body):
             _record_terms_acceptance(db, user)
-        return _issue_session_and_tokens(user, request)
+        return _sign_in(db, user)
+    finally:
+        db.close()
+
+
+def _sign_in(db, user):
+    """Issue a session, unless the account is hidden (18 Dec 2026).
+
+    Deactivated: logging in is coming back, so the account is restored first.
+    Waiting to be deleted: nobody is signed in yet. The answer is a 403 carrying a
+    single-use restoreToken for the Keep account screen (POST /api/auth/restore-account);
+    Log out there simply drops it, and the date stands."""
+    from src.modules.user import account_hiding, account_lifecycle
+
+    restored = None
+    if getattr(user, "hidden_at", None) is not None:
+        if user.account_state == account_hiding.DELETION_SCHEDULED:
+            when = account_lifecycle._date(user.deletion_scheduled_for)
+            raise AppError(
+                f"Your account will be deleted on {when}. Keep it to log in.",
+                403,
+                data={
+                    **account_lifecycle.state_dict(user),
+                    "restoreToken": account_lifecycle.issue_restore_grant(user),
+                },
+            )
+        restored = account_lifecycle.restore(db, user).get("restoredFrom")
+    data, status, cookie_ops = _issue_session_and_tokens(user, request)
+    if restored:
+        data["accountRestored"] = restored
+    return data, status, cookie_ops
+
+
+def restore_account():
+    """Keep account: cancel the deletion, restore everything, and sign in."""
+    from src.modules.user import account_lifecycle
+    from src.shared.models.user import User
+
+    body = request.get_json() or {}
+    rate_limit_ip("otp_verify", RATE_CODE_VERIFY_PER_IP, 60, fail_closed=True)
+    user_id = account_lifecycle.spend_restore_grant((body.get("restoreToken") or "").strip())
+    if user_id is None:
+        raise AppError("This link has expired. Log in again to keep your account.", 400)
+    db = SessionLocal()
+    try:
+        user = db.get(User, user_id)
+        if user is None or user.deleted_at is not None:
+            raise AppError("This account has already been deleted.", 410)
+        restored = account_lifecycle.restore(db, user).get("restoredFrom")
+        data, status, cookie_ops = _issue_session_and_tokens(user, request)
+        data["accountRestored"] = restored or "active"
+        return data, status, cookie_ops
     finally:
         db.close()
 
@@ -410,7 +461,7 @@ def refresh():
             raise AppError(UNAUTHORIZED, 401)
         from src.shared.models.user import User
         user = db.get(User, row.user_id)
-        if not user:
+        if not user or user.hidden_at is not None or user.deleted_at is not None:
             raise AppError(UNAUTHORIZED, 401)
         revoke_by_id(db, token_id)
         return _issue_session_and_tokens(user, request)
@@ -529,146 +580,36 @@ def change_password():
         db.close()
 
 
-def delete_account():
-    """Delete the caller's account and everything it owns.
-
-    The User row itself is anonymized rather than hard-deleted — see the deleted_at column
-    comment on the User model: orders.buyer_id/seller_id would cascade-delete on a real DELETE,
-    erasing the *other* party's order history along with it. But anything that belongs to this
-    user alone — their pieces, scenes, and hosted events — is actually removed, not just left
-    behind under an anonymized name, the same as the ⋯ menu's own delete action on each of
-    those. A piece already sold/reserved is left untouched: it's the buyer's order history now,
-    not just this seller's listing, so it stays exactly as delist_all_for_seller already leaves
-    it below.
-
-    Blocks on the same in-flight-obligation checks as seller_disable (active listings,
-    in-progress sales), since an account can't be allowed to vanish out from under an active
-    auction or order.
-    """
-    from src.modules.pieces import pieces_dao, piece_state, listing_service
-    from src.modules.posts import posts_dao
-    from src.modules.events import events_dao, event_state, lineup_service, rsvp_service
-    from src.modules.bids.auction_cancellation import REASON_SELLER_DEACTIVATED
-    from src.shared.models.event import EVENT_PUBLISHED, EVENT_CANCELLED
-    from sqlalchemy import delete, or_
+def _leave_account(mode: str):
+    """Deactivate, or delete with 30 days to come back (account_lifecycle)."""
+    from src.modules.user import account_lifecycle
     from src.shared.models.user import User
-    from src.shared.models.social import Comment, Like, Save, Collection, Follow
-    from src.shared.models.block import Block
-    from src.shared.models.device import Device
-    from src.shared.models.notification import Notification
-    from src.shared.models import audit
-    from src.shared.models.audit import ACTOR_USER
-    from src.modules.admin import audit_service
 
     body = request.get_json() or {}
     password = body.get("password")
     if not password:
-        raise AppError("Password is required to delete your account.", 400)
-
+        raise AppError("Password is required.", 400)
     user_id = uuid.UUID(g.user["id"])
     db = SessionLocal()
     try:
         user = db.get(User, user_id)
         if not user or not user.password or not _verify_password(password, user.password):
             raise AppError("Password is incorrect.", 401)
-
-        # B34 (Phase 6): one list of what has to finish first — an auction with bids, a piece
-        # on its way, money on its way, an upcoming event with tickets, card fees owed — the
-        # same list GET /me/deletion-check shows. Plain listings and unbid auctions are not on
-        # it: they come down below.
-        from src.modules.user import account_rules
-
-        account_rules.require_deletable(db, user)
-        listing_service.delist_all_for_seller(db, user.id, reason=REASON_SELLER_DEACTIVATED)
-
-        # Everything left with this user's name on it that isn't tangled up in someone
-        # else's order history comes down for real, not just re-labeled.
-        for piece in pieces_dao.list_user_pieces(db, user.id, include_drafts=True):
-            if piece.status in (piece_state.DRAFT, piece_state.LIVE, piece_state.DELISTED):
-                pieces_dao.delete_piece(db, piece)
-
-        for post in posts_dao.list_user_posts(db, user.id, include_drafts=True):
-            posts_dao.delete_post(db, post)
-
-        for event in events_dao.list_for_host(db, user.id, viewer_id=user.id):
-            if account_rules.event_has_tickets(db, event.id):
-                # Buyers' tickets and receipts point at it: it stays, under the anonymized
-                # host. (An upcoming one with tickets was refused above.)
-                continue
-            event_title = event.title
-            was_published = event.status == EVENT_PUBLISHED
-            if was_published:
-                event_state.transition_event(
-                    db, event, EVENT_CANCELLED, reason="host_deleted", commit=False
-                )
-                event.cancellation_reason = "Host deleted their account"
-                lineup_service.cancel_lineup(db, event, "event_deleted", commit=False)
-                db.commit()
-                rsvp_service.notify_attendees(
-                    db, event,
-                    type="event_cancelled",
-                    title="Event cancelled",
-                    body=f'"{event_title}" has been removed because its host deleted their account.',
-                )
-            events_dao.delete_event(db, event)
-
-        # The account's own social footprint goes too (Google Play's account-deletion policy:
-        # deleting an account deletes the data associated with it) — comments, likes, saves,
-        # collections (their items cascade), follows and blocks in either direction, push
-        # devices, and notifications it received or triggered (their payloads carry its name).
-        # Messages stay, anonymized, because they're part of the other person's conversation.
-        db.execute(delete(Comment).where(Comment.user_id == user.id))
-        db.execute(delete(Like).where(Like.user_id == user.id))
-        db.execute(delete(Save).where(Save.user_id == user.id))
-        db.execute(delete(Collection).where(Collection.user_id == user.id))
-        db.execute(delete(Follow).where(or_(Follow.follower_id == user.id, Follow.following_id == user.id)))
-        db.execute(delete(Block).where(or_(Block.blocker_id == user.id, Block.blocked_id == user.id)))
-        db.execute(delete(Device).where(Device.user_id == user.id))
-        db.execute(
-            delete(Notification).where(
-                or_(Notification.user_id == user.id, Notification.actor_id == user.id)
-            )
-        )
-
-        # Recorded here, before a single field below is overwritten: audit_service reads
-        # user.name/user.username *now* to build actor_label, and there is no later point at
-        # which those still say who this really was. commit=False folds it into the same
-        # transaction as the anonymization that follows, so the two can never disagree about
-        # whether this account was actually deleted.
-        audit_service.record(
-            db, audit.AUDIT_ACCOUNT_DELETED,
-            actor=user, actor_type=ACTOR_USER,
-            subject_type="user", subject_id=user.id,
-            commit=False,
-        )
-
-        anon = f"deleted_{user.id.hex[:12]}"
-        user.username = anon
-        user.email = f"{anon}@deleted.studio-3.co"
-        user.name = "Deleted user"
-        user.password = None
-        user.image = None
-        user.cover_photo_url = None
-        user.bio = None
-        user.location = None
-        user.phone = None
-        user.latitude = None
-        user.longitude = None
-        user.seller_enabled = False
-        user.website = None
-        user.instagram = None
-        user.twitter = None
-        user.tags = None
-        user.taste_preferences = None
-        user.deleted_at = datetime.now(timezone.utc)
-        db.commit()
-
-        revoke_all_for_user(db, user_id)
+        state = account_lifecycle.leave(db, user, mode, body.get("reason"))
     finally:
         db.close()
+    return {"deleted": mode == account_lifecycle.MODE_DELETE, **state}, 200
 
-    delete_all_sessions_for_user(str(user_id))
-    return {"deleted": True}, 200
+
+def delete_account():
+    """Hide the account now and delete it for good on day 30, unless they log back in and
+    keep it. (Before 18 Dec 2026 this erased everything on the spot.)"""
+    return _leave_account("delete")
+
+
+def deactivate_account():
+    """Hide the account until they log back in. Once a week at most."""
+    return _leave_account("deactivate")
 
 
 def _email_change_otp_key(new_email: str) -> str:

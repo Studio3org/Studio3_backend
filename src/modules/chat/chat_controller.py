@@ -113,7 +113,10 @@ def _inbox_items(db, conversations, me_id) -> list[dict]:
     last = chat_dao.last_messages(db, other_ids.keys())
     pieces = chat_dao.piece_summaries(db, conversations)
     # Who is active, for accepted chats only (one Redis round trip for the page).
-    active = presence.status(other_ids[c.id] for c in conversations if c.status == "open")
+    active = presence.status(
+        other_ids[c.id] for c in conversations
+        if c.status == "open" and chat_dao.can_reach(people.get(other_ids[c.id]))
+    )
     items = []
     for conversation in conversations:
         last_msg = last.get(conversation.id)
@@ -250,16 +253,19 @@ def get_thread(conversation_id: str):
         other_read = chat_dao.other_party_read_at(conversation, me_id)
         if other_user:
             followers, pieces, following = _other_party_stats(db, me_id, other_user.id)
+            reachable = chat_dao.can_reach(other_user)
             other_party = {
                 "id": str(other_user.id),
-                "username": other_user.username,
-                "name": other_user.name,
-                "profilePhotoUrl": other_user.image,
+                **chat_dao.person_fields(other_user),
                 "followersCount": followers,
                 "piecesCount": pieces,
                 "isFollowing": following,
+                # False while their account is hidden: the composer is replaced (18 Dec 2026).
+                "canMessage": reachable,
                 # "Active now" / "Active 5m ago": only once the chat is accepted (18 Dec 2026).
-                **_presence_fields(presence.for_conversation(conversation, other_user.id)),
+                **_presence_fields(
+                    presence.for_conversation(conversation, other_user.id) if reachable else {}
+                ),
             }
         body = {
             "id": str(conversation.id),
@@ -391,10 +397,12 @@ def send_message(conversation_id: str):
             # The recipient replying to a pending request implicitly accepts it (matches
             # Instagram). The sender following up on their own request must not.
             chat_dao.accept_conversation(db, conversation)
+        other_id = chat_dao.other_participant_id(conversation, me_id)
+        if not chat_dao.can_reach(get_user_by_id(db, other_id)):
+            raise AppError("This account isn't available right now.", 403)
         sender = get_user_by_id(db, me_id)
         chat_dao.check_video_is_theirs(sender.username, media)
         message = chat_dao.create_message(db, conversation, me_id, text[:2000] if text else None, **media)
-        other_id = chat_dao.other_participant_id(conversation, me_id)
         _notify_new_message(db, conversation.id, other_id, sender, text, is_new_thread=False, media=media)
         message_dict = chat_dao.message_to_dict(message, sender)
         _broadcast_new_message(conversation.id, other_id, message_dict)

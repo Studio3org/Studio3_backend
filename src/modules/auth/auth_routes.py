@@ -67,6 +67,13 @@ def login():
     return _respond(LOGIN_SUCCESS, data, status, cookie_ops)
 
 
+@auth_bp.post("/restore-account")
+def restore_account():
+    """Keep account, from the screen shown when an account waiting to be deleted logs in."""
+    data, status, cookie_ops = auth_controller.restore_account()
+    return _respond("Welcome back.", data, status, cookie_ops)
+
+
 @auth_bp.post("/refresh")
 def refresh():
     data, status, cookie_ops = auth_controller.refresh()

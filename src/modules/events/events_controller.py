@@ -317,7 +317,7 @@ def set_people(event_id: str):
             found = {
                 user.username.lower(): user.id
                 for user in db.query(User).filter(
-                    func.lower(User.username).in_(handles)
+                    func.lower(User.username).in_(handles), User.hidden_at.is_(None)
                 ).all()
             } if handles else {}
             missing = [h for h in handles if h not in found]

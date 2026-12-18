@@ -396,7 +396,14 @@ def _by_id(db, model, ids: set) -> dict:
 
 
 def _person(user) -> dict | None:
-    return None if not user else {"id": str(user.id), "username": user.username, "name": user.name}
+    if not user:
+        return None
+    return {
+        "id": str(user.id), "username": user.username, "name": user.name,
+        # Deactivated / deletion_scheduled (with the date) / deleted (18 Dec 2026).
+        "accountState": user.account_state or "active",
+        "deletionScheduledFor": user.deletion_scheduled_for.isoformat() if user.deletion_scheduled_for else None,
+    }
 
 
 def resolve_report(report_id: str):

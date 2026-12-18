@@ -16,14 +16,20 @@ def find_user_by_email(db: Session, email: str) -> Optional[User]:
     return result.scalar_one_or_none()
 
 
-def find_user_by_username(db: Session, username: str) -> Optional[User]:
-    result = db.execute(select(User).where(User.username == username))
-    return result.scalar_one_or_none()
+def find_user_by_username(db: Session, username: str, include_hidden: bool = False) -> Optional[User]:
+    """The account with this handle. A deactivated account, or one waiting to be deleted,
+    is not found unless `include_hidden` (sign-in, unblocking)."""
+    stmt = select(User).where(User.username == username)
+    if not include_hidden:
+        stmt = stmt.where(User.hidden_at.is_(None))
+    return db.execute(stmt).scalar_one_or_none()
 
 
-def find_user_by_username_or_history(db: Session, username: str) -> tuple[Optional[User], bool]:
+def find_user_by_username_or_history(
+    db: Session, username: str, include_hidden: bool = False
+) -> tuple[Optional[User], bool]:
     """Resolve user by current username or active history entry. Returns (user, is_redirect)."""
-    user = find_user_by_username(db, username)
+    user = find_user_by_username(db, username, include_hidden=include_hidden)
     if user:
         return user, False
 
@@ -36,6 +42,8 @@ def find_user_by_username_or_history(db: Session, username: str) -> tuple[Option
     ).scalar_one_or_none()
     if hist:
         user = db.get(User, hist.user_id)
+        if user is not None and user.hidden_at is not None and not include_hidden:
+            return None, False
         return user, True
     return None, False
 

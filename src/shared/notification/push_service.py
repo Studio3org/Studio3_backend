@@ -84,7 +84,15 @@ def send_push(user_id: uuid.UUID, title: str, body: str, data: Optional[dict] = 
         return False
     db = SessionLocal()
     try:
-        devices = db.query(Device).filter_by(user_id=user_id).all()
+        from src.shared.models.user import User
+
+        # No pushes to a hidden account (deactivated, or waiting to be deleted).
+        devices = (
+            db.query(Device)
+            .join(User, User.id == Device.user_id)
+            .filter(Device.user_id == user_id, User.hidden_at.is_(None))
+            .all()
+        )
         if not devices:
             return False
         from firebase_admin import messaging

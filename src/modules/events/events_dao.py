@@ -383,7 +383,8 @@ class EventFilter:
 
             pattern = contains_pattern(self.q)
             hosts = select(User.id).where(
-                or_(User.name.ilike(pattern), User.username.ilike(pattern))
+                or_(User.name.ilike(pattern), User.username.ilike(pattern)),
+                User.hidden_at.is_(None),
             )
             stmt = stmt.where(
                 or_(

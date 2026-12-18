@@ -70,6 +70,7 @@ def _savers_where(piece: Piece) -> tuple:
         or_(User.id.in_(quick), User.id.in_(in_collection)),
         User.id != piece.user_id,
         User.deleted_at.is_(None),
+        User.hidden_at.is_(None),
         _not_blocked_with(piece.user_id),
     )
 
@@ -99,6 +100,7 @@ def followers_of(db: Session, artist_id: uuid.UUID) -> list[uuid.UUID]:
                 ),
                 User.id != artist_id,
                 User.deleted_at.is_(None),
+                User.hidden_at.is_(None),
                 _not_blocked_with(artist_id),
             )
         ).scalars().all()

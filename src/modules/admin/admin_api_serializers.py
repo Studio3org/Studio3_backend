@@ -38,7 +38,8 @@ def _fields(obj, *names) -> dict:
 
 
 def person(user) -> dict | None:
-    return _fields(user, "id", "username", "name", "email")
+    # accountState: active / deactivated / deletion_scheduled (+ the date) / deleted.
+    return _fields(user, "id", "username", "name", "email", "account_state", "deletion_scheduled_for")
 
 
 def order_row(order) -> dict | None:

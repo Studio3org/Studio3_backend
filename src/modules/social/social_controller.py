@@ -481,7 +481,7 @@ def unblock_user(username: str):
     db = SessionLocal()
     try:
         me = get_user_by_id(db, uuid.UUID(g.user["id"]))
-        target = find_user_by_username(db, username.lower())
+        target = find_user_by_username(db, username.lower(), include_hidden=True)
         if target:
             block_dao.unblock_user(db, me.id, target.id)
         return {"blocked": False}, 200

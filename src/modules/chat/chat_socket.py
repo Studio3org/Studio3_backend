@@ -150,6 +150,9 @@ def on_message_send(data):
         if conversation.status == "closed":
             emit("message:error", {"error": "This conversation is closed."})
             return
+        if not chat_dao.can_reach(get_user_by_id(db, chat_dao.other_participant_id(conversation, uuid.UUID(user_id)))):
+            emit("message:error", {"error": "This account isn't available right now."})
+            return
         if conversation.status == "pending":
             chat_dao.accept_conversation(db, conversation)
         sender = get_user_by_id(db, uuid.UUID(user_id))

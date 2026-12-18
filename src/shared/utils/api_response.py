@@ -36,9 +36,13 @@ def success_response(
 def error_response(
     message: str,
     status_code: int = 500,
+    data: dict | None = None,
 ):
-    """Return JSON: { success: false, message }."""
-    return jsonify({"success": False, "message": message}), status_code
+    """Return JSON: { success: false, message } (+ data when the app needs more to act on)."""
+    body = {"success": False, "message": message}
+    if data is not None:
+        body["data"] = data
+    return jsonify(body), status_code
 
 
 def internal_error_response():

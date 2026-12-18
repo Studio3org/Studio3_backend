@@ -293,7 +293,7 @@ def test_opening_a_chat_reads_everything_before_marking_it_read(monkeypatch):
     assert order == ["conversation", "messages", "people", "stats", "piece", "mark_read", "broadcast"]
     assert body["otherParty"] == {
         "id": str(THEM), "username": "amarasart", "name": "Amara", "profilePhotoUrl": None,
-        "followersCount": 4, "piecesCount": 9, "isFollowing": True,
+        "followersCount": 4, "piecesCount": 9, "isFollowing": True, "canMessage": True,
         "online": False, "lastActiveAt": None,  # who is active (18 Dec 2026); nobody connected
     }
     assert [m["sender"]["username"] for m in body["messages"]["items"]] == ["amarasart", "me", "amarasart"]

@@ -172,6 +172,12 @@ def create_app(config_overrides: dict | None = None):
     from src.modules.chat import chat_socket  # noqa: F401
     socketio.init_app(app, **socketio_options())
 
+    # Deactivated accounts and ones waiting to be deleted disappear from every app request
+    # (src/modules/user/account_hiding.py).
+    from src.modules.user import account_hiding
+
+    account_hiding.install()
+
     # Liveness. Deliberately touches nothing external: Render pings this, and a transient
     # database blip must not be read as "this process is dead, restart it".
     @app.get("/")

@@ -18,7 +18,7 @@ def register_error_handler(app):
             from flask import request
 
             logger.info("Refused %s %s -> %s: %s", request.method, request.path, e.status_code, e.message)
-        return error_response(e.message, e.status_code)
+        return error_response(e.message, e.status_code, getattr(e, "data", None))
 
     @app.errorhandler(HTTPException)
     def handle_http_exception(e: HTTPException):

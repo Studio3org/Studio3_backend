@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 
 from sqlalchemy.orm import Session
 
-from src.shared.notification.email_service import send_email
+from src.shared.notification.email_service import send_account_email as send_email  # account emails reach hidden accounts too
 from src.shared.templates.password_reset_template import get_password_reset_html
 from src.modules.auth.auth_dao import (
     find_user_by_email,

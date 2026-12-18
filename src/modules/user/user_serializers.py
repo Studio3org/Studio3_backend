@@ -153,4 +153,9 @@ def user_to_dict(
             }
         )
         data["saved"] = saved_pieces
+        # Deactivate / delete (18 Dec 2026): accountState, deletionScheduledFor,
+        # canDeactivateAt, and sellerReturn while "Keep selling?" is still to be asked.
+        from src.modules.user.account_lifecycle import state_dict
+
+        data.update(state_dict(user))
     return data

@@ -89,6 +89,16 @@ class User(Base):
     # Account deletion anonymizes the row rather than removing it — orders.buyer_id/seller_id
     # cascade-delete on a hard delete, which would erase the other party's order history too.
     deleted_at = Column(DateTime(timezone=True), nullable=True)
+    # Deactivate / delete with 30 days to come back (Instagram-style, 18 Dec 2026). While
+    # hidden_at is set the account, its content and its social footprint are hidden from
+    # everyone (src/modules/user/account_hiding.py); nothing is erased until day 30.
+    account_state = Column(String(24), nullable=False, default="active", server_default="active")
+    hidden_at = Column(DateTime(timezone=True), nullable=True)
+    deactivated_at = Column(DateTime(timezone=True), nullable=True)  # last deactivation (once a week)
+    deletion_scheduled_for = Column(DateTime(timezone=True), nullable=True)
+    leave_reason = Column(String(32), nullable=True)
+    # A seller who left: {"pieceIds": [...]} — what was for sale then, for "Put back on sale?".
+    seller_return = Column(JSONB, nullable=True)
     # Terms of Use / EULA acceptance (App Store guideline 1.2). Null for accounts that
     # predate the terms — the client prompts those to accept before they can keep posting.
     terms_accepted_at = Column(DateTime(timezone=True), nullable=True)

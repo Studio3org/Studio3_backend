@@ -511,6 +511,7 @@ def nearby_users():
         q = (
             select(User, distance_expr)
             .where(User.latitude.is_not(None), User.longitude.is_not(None), User.seller_enabled.is_(True))
+            .where(User.hidden_at.is_(None))
             .where(distance_expr <= radius_km)
             .order_by(distance_expr.asc())
             .limit(limit)

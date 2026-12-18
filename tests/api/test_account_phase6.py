@@ -86,7 +86,7 @@ def test_the_deletion_check_lists_what_blocks_and_the_delete_refuses(db, client,
     assert "hosting an event with tickets" in refused.get_json()["message"]
 
     clear = client.get("/api/user/me/deletion-check", headers=auth_headers(buyer)).get_json()["data"]
-    assert clear == {"canDelete": True, "blockers": []}
+    assert clear == {"canDelete": True, "blockers": [], "canDeactivate": True, "canDeactivateAt": None}
 
 
 def test_a_shipping_purchase_blocks_deleting(db, client, auth_headers):

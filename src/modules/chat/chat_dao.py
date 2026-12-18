@@ -35,6 +35,7 @@ def search_users(db: Session, viewer_id: Optional[uuid.UUID], query: str, limit:
     q = select(User).where(
         or_(User.username.ilike(like), User.name.ilike(like)),
         User.deleted_at.is_(None),
+        User.hidden_at.is_(None),
     )
     if viewer_id:
         blocked_subquery = select(Block.blocked_id).where(Block.blocker_id == viewer_id)
@@ -159,6 +160,7 @@ def search_inbox_query(user_id: uuid.UUID, query: str):
         select(User.id)
         .where(
             User.id == other_id,
+            User.hidden_at.is_(None),
             or_(User.name.ilike(like), User.username.ilike(like)),
         )
         .exists()
@@ -454,6 +456,27 @@ def count_unread_inbox(db: Session, user_id: uuid.UUID) -> int:
     ).scalar_one()
 
 
+# While an account is hidden (deactivated, or waiting to be deleted) the people it chatted
+# with see this instead of its name and photo, and can't send it anything new.
+HIDDEN_PERSON_NAME = "Studio 3 user"
+
+
+def can_reach(user: Optional[User]) -> bool:
+    """Whether new messages may go to this person."""
+    return (
+        user is not None
+        and getattr(user, "hidden_at", None) is None
+        and getattr(user, "deleted_at", None) is None
+    )
+
+
+def person_fields(user: User) -> dict:
+    """The other person / a sender, as a chat shows them."""
+    if getattr(user, "hidden_at", None) is not None:
+        return {"username": None, "name": HIDDEN_PERSON_NAME, "profilePhotoUrl": None}
+    return {"username": user.username, "name": user.name, "profilePhotoUrl": user.image}
+
+
 def conversation_to_inbox_dict(
     conversation: Conversation,
     viewer_id: uuid.UUID,
@@ -469,9 +492,8 @@ def conversation_to_inbox_dict(
         "otherParty": (
             {
                 "id": str(other_user.id),
-                "username": other_user.username,
-                "name": other_user.name,
-                "profilePhotoUrl": other_user.image,
+                **person_fields(other_user),
+                "canMessage": can_reach(other_user),
             }
             if other_user
             else None
@@ -540,7 +562,7 @@ def message_to_dict(message: ChatMessage, sender: Optional[User]) -> dict:
         "videoUrl": message.video_url,
         "thumbnailUrl": message.thumbnail_url,
         "sender": (
-            {"username": sender.username, "name": sender.name, "profilePhotoUrl": sender.image}
+            person_fields(sender)
             if sender
             else None
         ),

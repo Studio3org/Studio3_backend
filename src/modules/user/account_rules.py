@@ -7,7 +7,8 @@
 * **Deleting an account** first asks `deletion_blockers`. The answer lists everything that
   has to finish before the account can go: an auction with bids (theirs, or one they're
   winning), a piece shipping to or from them, money still on its way to them, an upcoming
-  event they host with tickets sold, card fees they owe. The delete refuses while the list
+  event they host with tickets sold, card fees they owe, an open dispute, a refund still
+  being processed. Deactivating asks the same list. The delete refuses while the list
   isn't empty, so nobody is left holding a ticket, a bid or a parcel for an account that has
   gone.
 """
@@ -162,6 +163,37 @@ def deletion_blockers(db: Session, user: User) -> list[dict]:
     ).scalar_one()
     add("hosted_event_tickets", upcoming,
         "You're hosting an event with tickets sold. Cancel it first (everyone is refunded).")
+
+    from sqlalchemy import or_
+
+    from src.shared.models.dispute import DISPUTE_OPEN, Dispute
+    from src.shared.models.refund import REFUND_PENDING, Refund
+    from src.shared.models.ticketing import TicketOrder
+
+    disputes = db.execute(
+        select(func.count(Dispute.id)).join(Order, Order.id == Dispute.order_id).where(
+            Dispute.status == DISPUTE_OPEN,
+            or_(Order.buyer_id == user.id, Order.seller_id == user.id),
+        )
+    ).scalar_one()
+    add("open_dispute", disputes, "You have an open dispute. Wait for it to be resolved.")
+
+    art_refunds = db.execute(
+        select(func.count(Refund.id)).join(Order, Order.id == Refund.order_id).where(
+            Refund.status == REFUND_PENDING,
+            or_(Order.buyer_id == user.id, Order.seller_id == user.id),
+        )
+    ).scalar_one()
+    ticket_refunds = db.execute(
+        select(func.count(Refund.id))
+        .join(TicketOrder, TicketOrder.id == Refund.ticket_order_id)
+        .join(Event, Event.id == TicketOrder.event_id)
+        .where(
+            Refund.status == REFUND_PENDING,
+            or_(TicketOrder.buyer_id == user.id, Event.host_id == user.id),
+        )
+    ).scalar_one()
+    add("pending_refund", art_refunds + ticket_refunds, "A refund is still being processed.")
 
     debts = db.execute(
         select(func.coalesce(func.sum(HostFeeDebt.amount_cents - HostFeeDebt.recovered_cents), 0))
