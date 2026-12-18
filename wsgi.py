@@ -20,6 +20,11 @@ load_dotenv(BASE / f".env.{env}", override=False)
 
 sys.path.insert(0, str(BASE))
 
+# Before the app opens any connection: a query must yield to other requests, not freeze them.
+from src.shared.config.gevent_db import make_psycopg2_cooperative
+
+make_psycopg2_cooperative()
+
 from src.app import create_app
 
 app = create_app()

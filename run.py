@@ -25,6 +25,11 @@ if env_file.exists():
 # Ensure project root on path
 sys.path.insert(0, str(BASE_DIR))
 
+# Same as wsgi.py: a query yields to other requests instead of freezing the process.
+from src.shared.config.gevent_db import make_psycopg2_cooperative
+
+make_psycopg2_cooperative()
+
 from src.shared.config.database import check_db_connection
 from src.shared.config.redis_client import check_redis_connection, close_redis
 from src.shared.utils.logger import get_logger
