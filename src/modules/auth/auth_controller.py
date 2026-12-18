@@ -2,6 +2,8 @@
 import os
 import uuid
 import secrets
+import hashlib
+import hmac
 import bcrypt
 from datetime import datetime, timezone, timedelta
 from flask import request, g
@@ -119,8 +121,25 @@ def _verify_password(password: str, pwd_hash: str) -> bool:
     return bcrypt.checkpw(password.encode(), pwd_hash.encode())
 
 
+_REFRESH_HASH_PREFIX = "sha256$"
+
+
 def _hash_refresh_secret(secret: str) -> str:
-    return bcrypt.hashpw(secret.encode(), bcrypt.gensalt(rounds=SALT_ROUNDS)).decode()
+    """A refresh secret is 32 random bytes, not something a person chose, so a fast hash is
+    as safe as a slow one: there is nothing to guess. bcrypt cost ~60 ms of CPU twice per
+    refresh (check, then hash the next), stalling every other request on the gevent worker
+    meanwhile. Tokens hashed with bcrypt before still check (`_refresh_secret_matches`)."""
+    return _REFRESH_HASH_PREFIX + hashlib.sha256(secret.encode()).hexdigest()
+
+
+def _refresh_secret_matches(secret: str, hashed: str) -> bool:
+    if hashed.startswith(_REFRESH_HASH_PREFIX):
+        return hmac.compare_digest(_hash_refresh_secret(secret), hashed)
+    # Issued before the switch: bcrypt.
+    try:
+        return bcrypt.checkpw(secret.encode(), hashed.encode())
+    except ValueError:
+        return False
 
 
 def _issue_session_and_tokens(user, request_obj=None):
@@ -447,7 +466,7 @@ def refresh():
         row = find_by_id(db, token_id)
         if not row or row.is_revoked or row.expires_at < datetime.now(timezone.utc):
             raise AppError(UNAUTHORIZED, 401)
-        if not bcrypt.checkpw(secret.encode(), row.hashed_token.encode()):
+        if not _refresh_secret_matches(secret, row.hashed_token):
             raise AppError(UNAUTHORIZED, 401)
         from src.modules.sessions.session_service import find_session as _find_session
         try:

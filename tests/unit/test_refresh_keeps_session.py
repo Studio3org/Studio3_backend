@@ -135,3 +135,16 @@ def test_the_refresh_user_says_what_the_full_profile_says(monkeypatch):
     full = user_serializers.user_to_dict(None, user)
     assert {k: full[k] for k in light} == light
     assert "savedPieces" not in light and "followersCount" not in light
+
+
+def test_new_refresh_secrets_are_sha256_and_old_bcrypt_ones_still_match():
+    secret = "a" * 64
+    hashed = auth_controller._hash_refresh_secret(secret)
+    assert hashed.startswith("sha256$") and len(hashed) <= 255
+    assert auth_controller._hash_refresh_secret(secret) == hashed, "the same secret, the same hash"
+    assert auth_controller._refresh_secret_matches(secret, hashed)
+    assert not auth_controller._refresh_secret_matches("b" * 64, hashed)
+    old = bcrypt.hashpw(secret.encode(), bcrypt.gensalt(rounds=4)).decode()
+    assert auth_controller._refresh_secret_matches(secret, old)
+    assert not auth_controller._refresh_secret_matches("b" * 64, old)
+    assert not auth_controller._refresh_secret_matches(secret, "garbage")
