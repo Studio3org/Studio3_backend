@@ -297,16 +297,26 @@ def type_to_dict(db: Session, ticket_type: TicketType, taken: dict, *, host=None
 
 
 def event_ticket_fields(db: Session, event: Event, viewer_id: Optional[uuid.UUID],
-                        ticket_count: Optional[int] = None) -> dict:
+                        ticket_count: Optional[int] = None,
+                        all_types: Optional[list[TicketType]] = None) -> dict:
     """`ticketTypes`, `isFree` and `ticketCount` for the event detail (B22's contract).
 
-    [ticket_count] is the viewer's, when the caller already has it (the card counts them)."""
+    [ticket_count] is the viewer's, when the caller already has it (the card counts them).
+    [all_types] is every type of the event, closed ones too, when the caller has loaded them
+    (the detail shares them with the waitlist)."""
     is_host = viewer_id is not None and viewer_id == event.host_id
-    types = list_types(db, event.id, include_closed=is_host)
+    if all_types is None:
+        types = list_types(db, event.id, include_closed=is_host)
+    else:
+        types = sorted(
+            (t for t in all_types if is_host or t.closed_at is None),
+            key=lambda t: (t.sort_order, t.created_at),
+        )
     taken = _taken(db, [t.id for t in types])
-    host = db.get(User, event.host_id) if is_host else None
+    # The host's commission, for what they receive per ticket: only needed with types to show.
+    host = db.get(User, event.host_id) if is_host and types else None
     waiting = None
-    if is_host:
+    if is_host and types:
         from src.modules.events import waitlist_service
 
         waiting = waitlist_service.waiting_by_type(db, event.id)

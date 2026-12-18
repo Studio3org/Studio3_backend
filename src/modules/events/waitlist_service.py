@@ -107,6 +107,12 @@ def _types(db: Session, event_id: uuid.UUID, *, lock: bool = False, ids=None) ->
     return list(db.execute(stmt).scalars())
 
 
+def event_types(db: Session, event_id: uuid.UUID) -> list[TicketType]:
+    """Every ticket type of the event, closed ones too: what [view] and [is_sold_out] take as
+    `all_types`."""
+    return _types(db, event_id)
+
+
 def _public_left(db: Session, types: list[TicketType]) -> dict:
     """{type id: left for anyone (None = no cap)}, with every hold counted."""
     from src.modules.events import ticketing_service
@@ -115,27 +121,31 @@ def _public_left(db: Session, types: list[TicketType]) -> dict:
     return {t.id: ticketing_service._left(t, taken) for t in types}
 
 
-def is_sold_out(db: Session, event: Event) -> bool:
+def is_sold_out(db: Session, event: Event, all_types: Optional[list[TicketType]] = None) -> bool:
     """Every type on sale has none left (spec: "Join waitlist appears when every ticket type
-    is sold out"). An event with no types is full when its capacity is."""
+    is sold out"). An event with no types is full when its capacity is.
+
+    [all_types]: the event's types, when the caller has them already."""
     from src.modules.events import rsvp_service, ticketing_service
 
     now = _now()
-    types = [t for t in _types(db, event.id) if ticketing_service._on_sale(t, now)]
+    if all_types is None:
+        all_types = _types(db, event.id)
+    types = [t for t in all_types if ticketing_service._on_sale(t, now)]
     if not types:
-        if _types(db, event.id):
+        if all_types:
             return False  # nothing on sale right now is not the same as sold out
         return rsvp_service.is_full(db, event)
     left = _public_left(db, types)
     return all(left[t.id] == 0 for t in types)
 
 
-def _is_open(db: Session, event: Event) -> bool:
+def _is_open(db: Session, event: Event, all_types: list[TicketType]) -> bool:
     return (
         event.status == EVENT_PUBLISHED
         and event.starts_at > _now()
-        and bool(_types(db, event.id))
-        and is_sold_out(db, event)
+        and bool(all_types)
+        and is_sold_out(db, event, all_types)
     )
 
 
@@ -179,14 +189,20 @@ def waiting_by_type(db: Session, event_id: uuid.UUID) -> dict:
     return counts
 
 
-def view(db: Session, event: Event, viewer_id: Optional[uuid.UUID]) -> Optional[dict]:
+def view(db: Session, event: Event, viewer_id: Optional[uuid.UUID],
+         all_types: Optional[list[TicketType]] = None) -> Optional[dict]:
     """B22's `waitlist` object, or None when there is nothing to say (B22: "leave `waitlist`
-    out while there is none")."""
+    out while there is none").
+
+    The event's types are read once ([all_types] when the caller has them): they used to be
+    read again by each check, up to three times."""
     is_host = viewer_id is not None and viewer_id == event.host_id
     entry = _entry(db, event.id, viewer_id) if viewer_id and not is_host else None
     in_line = entry is not None and entry.status in WAITLIST_IN_LINE
-    is_open = _is_open(db, event)
-    if not (is_open or in_line or (is_host and _types(db, event.id))):
+    if all_types is None:
+        all_types = _types(db, event.id)
+    is_open = _is_open(db, event, all_types)
+    if not (is_open or in_line or (is_host and all_types)):
         return None
     data = {"open": is_open, "wanted": [], "held": None}
     if in_line:

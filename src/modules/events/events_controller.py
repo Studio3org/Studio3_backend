@@ -1001,6 +1001,11 @@ def event_to_dict(db, event: Event, viewer_id: Optional[uuid.UUID]) -> dict:
     base = event_card(db, event, viewer_id)
     # Asked once here (a query for anyone but the host); the people and the bill both need it.
     editor = people_service.can_edit(db, event, viewer_id)
+    # Every ticket type, closed ones too, read once: the ticket fields and the waitlist both
+    # need them (they were read up to four times).
+    from src.modules.events import waitlist_service
+
+    all_types = waitlist_service.event_types(db, event.id)
     base.update({
         "description": event.description,
         "address": event.address,
@@ -1022,16 +1027,15 @@ def event_to_dict(db, event: Event, viewer_id: Optional[uuid.UUID]) -> dict:
         # whether any cost money, and how many the viewer holds. `waitlist` is added below
         # when there is one (B22: left out otherwise).
         # The viewer's ticket count is already on the card.
-        **ticketing_service.event_ticket_fields(db, event, viewer_id, ticket_count=base["ticketCount"]),
+        **ticketing_service.event_ticket_fields(db, event, viewer_id, ticket_count=base["ticketCount"],
+                                                all_types=all_types),
         "refundPolicy": event.refund_policy,
         "refundPolicyText": ticketing_service.refund_policy_line(event),
         "refundableUntil": _refundable_until(event),
         "visibility": event.visibility,
         "rescheduleMessage": event.reschedule_message,
     })
-    from src.modules.events import waitlist_service
-
-    waitlist = waitlist_service.view(db, event, viewer_id)
+    waitlist = waitlist_service.view(db, event, viewer_id, all_types=all_types)
     if waitlist is not None:
         base["waitlist"] = waitlist
     if viewer_id is not None:
