@@ -21,11 +21,15 @@ from src.shared.utils.jwt_utils import verify_access_token
 
 
 class _Db:
-    def __init__(self, user):
+    def __init__(self, user, log):
         self.user = user
+        self.log = log
 
     def get(self, model, key):
         return self.user if key == self.user.id else None
+
+    def commit(self):
+        self.log.append("commit")
 
     def close(self):
         pass
@@ -41,14 +45,20 @@ def world(monkeypatch):
         hashed_token=auth_controller._hash_refresh_secret(secret),
     )
     state = SimpleNamespace(user=user, old=old, secret=secret, revoked=[], made=[], sessions_created=[],
-                            live_sessions={"session-1"})
-    monkeypatch.setattr(auth_controller, "SessionLocal", lambda: _Db(user))
+                            live_sessions={"session-1"}, log=[])
+    monkeypatch.setattr(auth_controller, "SessionLocal", lambda: _Db(user, state.log))
     monkeypatch.setattr(auth_controller, "find_by_id", lambda db, token_id: old if token_id == old.id else None)
-    monkeypatch.setattr(auth_controller, "revoke_by_id", lambda db, token_id: state.revoked.append(token_id))
 
-    def create(db, user_id, hashed, session_id, expires_at):
+    def revoke(db, token_id, commit=True):
+        state.revoked.append(token_id)
+        state.log.append("revoke" + (" commit" if commit else ""))
+
+    monkeypatch.setattr(auth_controller, "revoke_by_id", revoke)
+
+    def create(db, user_id, hashed, session_id, expires_at, commit=True):
         row = SimpleNamespace(id=uuid.uuid4(), user_id=user_id, hashed_token=hashed, session_id=session_id)
         state.made.append(row)
+        state.log.append("create" + (" commit" if commit else ""))
         return row
 
     monkeypatch.setattr(auth_controller, "create_refresh_token", create)
@@ -57,7 +67,7 @@ def world(monkeypatch):
         session_service, "find_session",
         lambda session_id: {"userId": str(user.id)} if session_id in state.live_sessions else None,
     )
-    monkeypatch.setattr(auth_controller, "auth_user_dict", lambda u: {"username": "kai"})
+    monkeypatch.setattr(auth_controller, "auth_user_dict", lambda u: state.log.append("user") or {"username": "kai"})
     return state
 
 
@@ -79,6 +89,14 @@ def test_refresh_keeps_the_session_and_rotates_the_refresh_token(world):
     assert made.session_id == "session-1"
     assert cookies["set_refresh_cookie"]["value"].startswith(f"{made.id}.")
     assert body["user"] == {"username": "kai"}
+
+
+def test_the_old_token_is_revoked_and_the_new_one_stored_in_one_commit(world):
+    """Revoking used to commit on its own before the new token was stored: if storing failed,
+    the device was left with a revoked token and signed out. And the reply read the user after
+    a commit had expired it, another trip to the database."""
+    _refresh(f"{world.old.id}.{world.secret}")
+    assert world.log == ["revoke", "create", "user", "commit"]
 
 
 def test_a_used_or_wrong_refresh_token_is_refused(world):

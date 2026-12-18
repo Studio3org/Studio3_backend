@@ -15,7 +15,11 @@ def create(
     hashed_token: str,
     session_id: str,
     expires_at: datetime,
+    commit: bool = True,
 ) -> RefreshToken:
+    """With `commit=False` the row is only added: the caller commits it in the same
+    transaction as its other changes (a refresh revokes the old token and adds the new one
+    together)."""
     row = RefreshToken(
         id=uuid.uuid4(),
         user_id=user_id,
@@ -25,8 +29,9 @@ def create(
         expires_at=expires_at,
     )
     db.add(row)
-    db.commit()
-    db.refresh(row)
+    if commit:
+        db.commit()
+        db.refresh(row)
     return row
 
 
@@ -34,9 +39,10 @@ def find_by_id(db: Session, token_id: uuid.UUID) -> Optional[RefreshToken]:
     return db.get(RefreshToken, token_id)
 
 
-def revoke_by_id(db: Session, token_id: uuid.UUID) -> None:
+def revoke_by_id(db: Session, token_id: uuid.UUID, commit: bool = True) -> None:
     db.execute(update(RefreshToken).where(RefreshToken.id == token_id).values(is_revoked=True))
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def revoke_all_for_user(
