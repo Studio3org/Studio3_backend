@@ -161,12 +161,11 @@ def _upcoming_shows(db, viewer_id: Optional[uuid.UUID], hidden: set) -> list:
     """Explore's Upcoming shows (B27): event cards, soonest first, each with `pieces` from its
     bill."""
     from src.modules.events import event_discovery
-    from src.modules.events.events_controller import event_card
+    from src.modules.events.events_controller import event_cards
 
-    return [
-        {**event_card(db, event, viewer_id), "pieces": pieces}
-        for event, pieces in event_discovery.upcoming_shows(db, hidden=hidden)
-    ]
+    shows = event_discovery.upcoming_shows(db, hidden=hidden)
+    cards = event_cards(db, [event for event, _ in shows], viewer_id)
+    return [{**card, "pieces": pieces} for card, (_, pieces) in zip(cards, shows)]
 
 
 def _paginated_response(db, piece_query, post_query, viewer_id: Optional[uuid.UUID]):

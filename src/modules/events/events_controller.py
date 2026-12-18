@@ -13,10 +13,20 @@ from src.shared.models.event import (
     PIECE_FEATURED,
     ROLE_ARTIST,
     ROLE_COHOST,
+    RSVP_GOING,
     Event,
     EventPiece,
+    EventRsvp,
+    EventSave,
 )
 from src.shared.models.piece import Piece
+from src.shared.models.ticketing import (
+    LIVE_TICKET_STATUSES,
+    WAITLIST_IN_LINE,
+    Ticket,
+    TicketType,
+    WaitlistEntry,
+)
 from src.shared.models.user import User
 from src.shared.utils.app_error import AppError
 from src.shared.utils.logger import get_logger
@@ -620,12 +630,12 @@ def browse():
         )
         featured = events_dao.featured(db, where=where)
         home = _home(db, viewer_id, where=where, limit=limit)
-        # An event is in several sections; its card is built once.
-        cards: dict = {}
+        # An event is in several sections; its card is built once, all of them together.
+        unique = list({e.id: e for e in [*([featured] if featured else []), *home, *today,
+                                         *following, *upcoming]}.values())
+        cards = dict(zip((e.id for e in unique), event_cards(db, unique, viewer_id)))
 
         def card(e: Event) -> dict:
-            if e.id not in cards:
-                cards[e.id] = event_card(db, e, viewer_id)
             return cards[e.id]
 
         return {
@@ -675,8 +685,8 @@ def list_events():
             # B41: their own events and the ones they co-host, each one theirs to edit (the
             # app reads isHost false with viewerCanEdit true as co-hosted).
             events = events_dao.list_hosting(db, viewer_id)
-            return {"events": [{**event_card(db, e, viewer_id), "viewerCanEdit": True}
-                               for e in events]}, 200
+            return {"events": [{**card, "viewerCanEdit": True}
+                               for card in event_cards(db, events, viewer_id)]}, 200
         elif scope == "going":
             if viewer_id is None:
                 raise AppError("Sign in to see events you've registered for.", 401)
@@ -690,7 +700,7 @@ def list_events():
             events = events_dao.list_upcoming(
                 db, category=category, limit=limit, offset=offset, where=where
             )
-        return {"events": [event_card(db, e, viewer_id) for e in events]}, 200
+        return {"events": event_cards(db, events, viewer_id)}, 200
     finally:
         db.close()
 
@@ -754,7 +764,7 @@ def list_for_host(username: str):
             )
         else:
             events = events_dao.list_for_host(db, host.id, viewer_id=viewer_id)
-        return {"events": [event_card(db, e, viewer_id) for e in events]}, 200
+        return {"events": event_cards(db, events, viewer_id)}, 200
     finally:
         db.close()
 
@@ -887,45 +897,102 @@ def _share_base_url() -> str:
 
 def event_card(db, event: Event, viewer_id: Optional[uuid.UUID]) -> dict:
     """The compact shape every list renders. Deliberately cheap — no lineup, no participants."""
-    host = db.get(User, event.host_id)
-    return {
-        "id": str(event.id),
-        "title": event.title,
-        "category": event.category,
-        "status": event.status,
-        "coverMediaUrl": event.cover_media_url,
-        "startsAt": event.starts_at.isoformat() if event.starts_at else None,
-        "endsAt": event.ends_at.isoformat() if event.ends_at else None,
-        "timezone": event.timezone,
-        # The zone's abbreviation and the offsets, so the apps show the event's own clock (B50).
-        **event_time.zone_fields(event),
-        "venueName": event.venue_name,
-        "city": event.city,
-        "featured": event.featured_at is not None,
-        # True unless the event sells a paid ticket type; ticketCount is the viewer's own.
-        **ticketing_service.card_ticket_fields(db, event, viewer_id),
-        "ageLimit": event.age_limit,
-        "hostUsername": host.username if host else None,
-        "hostName": host.name if host else None,
-        "hostAvatarUrl": host.image if host else None,
-        "saved": events_dao.is_saved(db, event.id, viewer_id),
-        "capacity": event.capacity,
-        "rsvpCount": rsvp_service.going_count(db, event.id),
-        "spotsLeft": rsvp_service.spots_left(db, event),
-        "isFull": rsvp_service.is_full(db, event),
-        "viewerIsGoing": _viewer_going(db, event.id, viewer_id),
-        "isHost": event.host_id == viewer_id,
-        "rescheduledAt": event.rescheduled_at.isoformat() if event.rescheduled_at else None,
-        **_card_waitlist(db, event, viewer_id),
+    return event_cards(db, [event], viewer_id)[0]
+
+
+def event_cards(db, events, viewer_id: Optional[uuid.UUID]) -> list[dict]:
+    """[event_card] for each of [events], in order, in a fixed number of queries.
+
+    A card used to ask for itself: its host, paid tickets, the viewer's tickets, saved, the
+    going count (three times when capped), the viewer's RSVP and waitlist place — 7 to 9
+    queries a card, one after another, so the Events tab's ~50 cards were ~400 round trips
+    (B54). Each of those is now one query for the whole list."""
+    events = list(events)
+    if not events:
+        return []
+    ids = list({e.id for e in events})
+    hosts = {
+        u.id: u
+        for u in db.execute(select(User).where(User.id.in_({e.host_id for e in events}))).scalars()
     }
+    paid = set(db.execute(
+        select(TicketType.event_id).where(
+            TicketType.event_id.in_(ids), TicketType.price_cents > 0, TicketType.closed_at.is_(None),
+        ).distinct()
+    ).scalars())
+    going = dict(db.execute(
+        select(EventRsvp.event_id, func.count(EventRsvp.id))
+        .where(EventRsvp.event_id.in_(ids), EventRsvp.status == RSVP_GOING)
+        .group_by(EventRsvp.event_id)
+    ).all())
+    tickets: dict = {}
+    saved: set = set()
+    viewer_going: set = set()
+    in_line: set = set()
+    if viewer_id is not None:
+        tickets = dict(db.execute(
+            select(Ticket.event_id, func.count(Ticket.id))
+            .where(Ticket.event_id.in_(ids), Ticket.holder_id == viewer_id,
+                   Ticket.status.in_(LIVE_TICKET_STATUSES))
+            .group_by(Ticket.event_id)
+        ).all())
+        saved = set(db.execute(
+            select(EventSave.event_id).where(EventSave.event_id.in_(ids), EventSave.user_id == viewer_id)
+        ).scalars())
+        viewer_going = set(db.execute(
+            select(EventRsvp.event_id).where(
+                EventRsvp.event_id.in_(ids), EventRsvp.user_id == viewer_id, EventRsvp.status == RSVP_GOING,
+            )
+        ).scalars())
+        in_line = set(db.execute(
+            select(WaitlistEntry.event_id).where(
+                WaitlistEntry.event_id.in_(ids), WaitlistEntry.user_id == viewer_id,
+                WaitlistEntry.status.in_(WAITLIST_IN_LINE),
+            )
+        ).scalars())
 
+    cards = []
+    for event in events:
+        host = hosts.get(event.host_id)
+        going_count = going.get(event.id, 0)
+        spots_left = None if event.capacity is None else max(0, event.capacity - going_count)
+        card = {
+            "id": str(event.id),
+            "title": event.title,
+            "category": event.category,
+            "status": event.status,
+            "coverMediaUrl": event.cover_media_url,
+            "startsAt": event.starts_at.isoformat() if event.starts_at else None,
+            "endsAt": event.ends_at.isoformat() if event.ends_at else None,
+            "timezone": event.timezone,
+            # The zone's abbreviation and the offsets, so the apps show the event's own clock (B50).
+            **event_time.zone_fields(event),
+            "venueName": event.venue_name,
+            "city": event.city,
+            "featured": event.featured_at is not None,
+            # True unless the event sells a paid ticket type; ticketCount is the viewer's own.
+            "isFree": event.id not in paid,
+            "ticketCount": tickets.get(event.id, 0),
+            "ageLimit": event.age_limit,
+            "hostUsername": host.username if host else None,
+            "hostName": host.name if host else None,
+            "hostAvatarUrl": host.image if host else None,
+            "saved": event.id in saved,
+            "capacity": event.capacity,
+            "rsvpCount": going_count,
+            "spotsLeft": spots_left,
+            "isFull": spots_left is not None and spots_left <= 0,
+            "viewerIsGoing": event.id in viewer_going,
+            "isHost": event.host_id == viewer_id,
+            "rescheduledAt": event.rescheduled_at.isoformat() if event.rescheduled_at else None,
+        }
+        # Your events shows a waitlist place (B22); left out for everyone not in line.
+        if event.id in in_line and viewer_id != event.host_id:
+            from src.modules.events import waitlist_service
 
-def _card_waitlist(db, event: Event, viewer_id) -> dict:
-    """Your events shows a waitlist place (B22); left out for everyone not in line."""
-    from src.modules.events import waitlist_service
-
-    view = waitlist_service.card_view(db, event, viewer_id)
-    return {"waitlist": view} if view is not None else {}
+            card["waitlist"] = waitlist_service.view(db, event, viewer_id)
+        cards.append(card)
+    return cards
 
 
 def event_to_dict(db, event: Event, viewer_id: Optional[uuid.UUID]) -> dict:
@@ -1496,10 +1563,11 @@ def my_event_invites():
     try:
         viewer_id = _viewer_id()
         rows = people_service.pending_invites(db, viewer_id)
+        cards = event_cards(db, [event for _, event in rows], viewer_id)
         return {"invites": [
             {"role": row.role, "invitedAt": row.invited_at.isoformat() if row.invited_at else None,
-             "event": event_card(db, event, viewer_id)}
-            for row, event in rows
+             "event": card}
+            for (row, _), card in zip(rows, cards)
         ]}, 200
     finally:
         db.close()
@@ -1520,8 +1588,8 @@ def my_piece_requests():
         return {"requests": [
             {**lineup_entry_to_dict(db, entry, viewer_id=viewer_id, full=True),
              "preview": lineup_service.preview_tagging(db, db.get(Piece, entry.piece_id)),
-             "event": event_card(db, event, viewer_id)}
-            for entry, event in rows
+             "event": card}
+            for (entry, _), card in zip(rows, event_cards(db, [event for _, event in rows], viewer_id))
         ]}, 200
     finally:
         db.close()

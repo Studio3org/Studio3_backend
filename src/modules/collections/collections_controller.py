@@ -202,6 +202,11 @@ def get_detail(collection_id: str):
                 "isFollowing": user_id in following_authors,
             }
 
+        # Every event card at once (B54), not one by one in the loop below.
+        from src.modules.events.events_controller import event_cards
+
+        event_card_by_id = dict(zip(events_by_id, event_cards(db, events_by_id.values(), viewer_id)))
+
         enriched = []
         piece_dicts = []
         for item in items:
@@ -210,9 +215,7 @@ def get_detail(collection_id: str):
                 event = events_by_id.get(item.target_id)
                 if not event:
                     continue
-                from src.modules.events.events_controller import event_card
-
-                d = event_card(db, event, viewer_id)
+                d = dict(event_card_by_id[event.id])
                 d["targetType"] = "event"
                 enriched.append(d)
                 continue
