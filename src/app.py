@@ -164,8 +164,13 @@ def create_app(config_overrides: dict | None = None):
     # @socketio.on(...) handlers (import has the side effect of registering them). The
     # server options are resolved here rather than at import so the Redis pub/sub backend
     # reads the environment this app was actually configured with.
-    socketio.init_app(app, **socketio_options())
+    #
+    # The handlers are imported first: Flask-SocketIO keeps a handler for every later
+    # init_app only when no server exists yet at import. Imported after, they were bound to
+    # the first server alone, and any other app built in the same process (tests do) had a
+    # socket server with no chat handlers at all.
     from src.modules.chat import chat_socket  # noqa: F401
+    socketio.init_app(app, **socketio_options())
 
     # Liveness. Deliberately touches nothing external: Render pings this, and a transient
     # database blip must not be read as "this process is dead, restart it".

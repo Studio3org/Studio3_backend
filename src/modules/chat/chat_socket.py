@@ -10,15 +10,11 @@ from flask import request
 from flask_socketio import join_room, leave_room, emit
 
 from src.shared.config.database import SessionLocal
-from src.shared.config.redis_client import get_redis_client
 from src.shared.realtime.socketio_instance import socketio
 from src.shared.utils.app_error import AppError
 from src.shared.utils.jwt_utils import verify_access_token
-from src.modules.chat import chat_dao
+from src.modules.chat import chat_dao, presence
 from src.modules.user.user_dao import get_user_by_id
-
-PRESENCE_TTL_SECONDS = 45
-
 
 def _user_room(user_id) -> str:
     return f"user:{user_id}"
@@ -38,18 +34,22 @@ def _authenticate() -> str | None:
     return payload.get("sub")
 
 
-def _mark_online(user_id: str) -> None:
+def _tell_partners(user_id: str, online: bool) -> None:
+    """Online / offline goes only to people with an accepted chat with this user (it used to
+    go to everyone connected, strangers included)."""
+    db = SessionLocal()
     try:
-        get_redis_client().set(f"presence:{user_id}", "1", ex=PRESENCE_TTL_SECONDS)
+        partners = presence.partner_ids(db, user_id)
     except Exception:
-        pass  # Presence is best-effort; never block the socket on Redis hiccups.
-
-
-def _mark_offline(user_id: str) -> None:
-    try:
-        get_redis_client().delete(f"presence:{user_id}")
-    except Exception:
-        pass
+        return
+    finally:
+        db.close()
+    if not partners:
+        return
+    state = presence.status([user_id]).get(str(user_id), {})
+    payload = {"userId": user_id, "online": online, "lastActiveAt": state.get("lastActiveAt")}
+    for partner in partners:
+        socketio.emit("presence:update", payload, to=_user_room(partner))
 
 
 @socketio.on("connect")
@@ -58,18 +58,25 @@ def on_connect():
     if not user_id:
         return False  # reject the handshake
     join_room(_user_room(user_id))
-    _mark_online(user_id)
-    # Broadcast globally rather than to _user_room(user_id) — no one else is ever in that
-    # room, so a room-scoped emit here would never reach anyone.
-    emit("presence:update", {"userId": user_id, "online": True}, broadcast=True, include_self=False)
+    was_online = presence.is_online(user_id)
+    presence.touch(user_id, request.sid)
+    if not was_online:
+        _tell_partners(user_id, True)
+
+
+@socketio.on("presence:ping")
+def on_presence_ping(_data=None):
+    """The app pings while connected: this connection keeps counting, active now."""
+    user_id = _authenticate()
+    if user_id:
+        presence.touch(user_id, request.sid)
 
 
 @socketio.on("disconnect")
 def on_disconnect():
     user_id = _authenticate()
-    if user_id:
-        _mark_offline(user_id)
-        emit("presence:update", {"userId": user_id, "online": False}, broadcast=True)
+    if user_id and not presence.drop(user_id, request.sid):
+        _tell_partners(user_id, False)
 
 
 @socketio.on("conversation:join")

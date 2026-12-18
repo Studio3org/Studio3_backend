@@ -232,10 +232,14 @@ def test_a_page_of_chats_asks_each_batch_once_and_builds_the_same_rows(monkeypat
     assert calls == {"users": 1, "last": 1, "pieces": 1}
     for chat, item in zip(chats, items):
         message = last.get(chat.id)
-        assert item == chat_dao.conversation_to_inbox_dict(
+        expected = chat_dao.conversation_to_inbox_dict(
             chat, ME, people[chat.participant_two_id], chat_dao.message_preview(message),
             last_sender_id=message.sender_id if message else None, piece=None,
         )
+        # Accepted chats also say who is active (18 Dec 2026); nobody is connected here.
+        if chat.status == "open":
+            expected["otherParty"].update(online=False, lastActiveAt=None)
+        assert item == expected
     assert items[0]["unread"] is True and items[19]["preview"] is None
 
 
@@ -290,6 +294,7 @@ def test_opening_a_chat_reads_everything_before_marking_it_read(monkeypatch):
     assert body["otherParty"] == {
         "id": str(THEM), "username": "amarasart", "name": "Amara", "profilePhotoUrl": None,
         "followersCount": 4, "piecesCount": 9, "isFollowing": True,
+        "online": False, "lastActiveAt": None,  # who is active (18 Dec 2026); nobody connected
     }
     assert [m["sender"]["username"] for m in body["messages"]["items"]] == ["amarasart", "me", "amarasart"]
     assert body["otherPartyReadAt"] == T0.isoformat()

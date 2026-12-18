@@ -12,7 +12,7 @@ from src.shared.utils.ids import parse_uuid
 from src.shared.realtime.socketio_instance import socketio
 from src.modules.user.user_dao import get_user_by_id
 from src.modules.auth.auth_dao import find_user_by_username
-from src.modules.chat import chat_dao
+from src.modules.chat import chat_dao, presence
 from src.modules.notifications import notifications_dao
 from src.modules.social import social_dao
 from src.modules.social import block_dao
@@ -112,18 +112,26 @@ def _inbox_items(db, conversations, me_id) -> list[dict]:
     people = chat_dao.users_by_ids(db, other_ids.values())
     last = chat_dao.last_messages(db, other_ids.keys())
     pieces = chat_dao.piece_summaries(db, conversations)
+    # Who is active, for accepted chats only (one Redis round trip for the page).
+    active = presence.status(other_ids[c.id] for c in conversations if c.status == "open")
     items = []
     for conversation in conversations:
         last_msg = last.get(conversation.id)
-        items.append(
-            chat_dao.conversation_to_inbox_dict(
-                conversation, me_id, people.get(other_ids[conversation.id]),
-                chat_dao.message_preview(last_msg),
-                last_sender_id=last_msg.sender_id if last_msg else None,
-                piece=pieces.get(conversation.id),
-            )
+        item = chat_dao.conversation_to_inbox_dict(
+            conversation, me_id, people.get(other_ids[conversation.id]),
+            chat_dao.message_preview(last_msg),
+            last_sender_id=last_msg.sender_id if last_msg else None,
+            piece=pieces.get(conversation.id),
         )
+        state = active.get(str(other_ids[conversation.id]))
+        if state and isinstance(item.get("otherParty"), dict):
+            item["otherParty"].update(_presence_fields(state))
+        items.append(item)
     return items
+
+
+def _presence_fields(state: dict) -> dict:
+    return {"online": bool(state.get("online")), "lastActiveAt": state.get("lastActiveAt")}
 
 
 def list_inbox():
@@ -250,6 +258,8 @@ def get_thread(conversation_id: str):
                 "followersCount": followers,
                 "piecesCount": pieces,
                 "isFollowing": following,
+                # "Active now" / "Active 5m ago": only once the chat is accepted (18 Dec 2026).
+                **_presence_fields(presence.for_conversation(conversation, other_user.id)),
             }
         body = {
             "id": str(conversation.id),
