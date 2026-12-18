@@ -19,6 +19,15 @@ def get_bearer_token():
 
 
 def _load_user_from_token(required: bool):
+    """Sets g.user from the bearer token.
+
+    No token: a guest, which `optional_auth` allows. A token that doesn't hold up (expired,
+    bad signature, its session ended) is a 401 even under `optional_auth`. The client sent it
+    because it thinks it is signed in, and the 401 is what makes it refresh and ask again.
+    Answering as a guest instead gave a signed-in person a stranger's view (not the host,
+    nothing saved, not going) on every open screen once their 15-minute token ran out, and
+    the app then took "not saved" as the truth.
+    """
     token = get_bearer_token()
     if not token:
         if required:
@@ -26,15 +35,11 @@ def _load_user_from_token(required: bool):
         return None
     payload = verify_access_token(token)
     if not payload:
-        if required:
-            raise AppError(UNAUTHORIZED, 401)
-        return None
+        raise AppError(UNAUTHORIZED, 401)
     user_id = payload.get("sub")
     session_id = payload.get("sessionId")
     if not user_id or not session_id:
-        if required:
-            raise AppError(UNAUTHORIZED, 401)
-        return None
+        raise AppError(UNAUTHORIZED, 401)
     try:
         session_exists = get_redis_client().exists(f"session:{session_id}")
     except RedisError:
@@ -43,9 +48,7 @@ def _load_user_from_token(required: bool):
         # unexpired JWT alone rather than rejecting every request.
         session_exists = True
     if not session_exists:
-        if required:
-            raise AppError(UNAUTHORIZED, 401)
-        return None
+        raise AppError(UNAUTHORIZED, 401)
     g.user = {"id": user_id, "sessionId": session_id}
     return g.user
 
