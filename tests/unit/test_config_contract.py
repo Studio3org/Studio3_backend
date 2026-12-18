@@ -57,7 +57,7 @@ def _env_names_read_by(path: Path) -> set[str]:
     args count; for os.getenv only the first does, the second being the default.
     """
     names: set[str] = set()
-    tree = ast.parse(path.read_text())
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             func = node.func
@@ -92,7 +92,7 @@ def test_every_env_var_the_code_reads_is_declared():
 
 
 def test_env_example_documents_every_declared_var():
-    text = (BASE_DIR / ".env.example").read_text()
+    text = (BASE_DIR / ".env.example").read_text(encoding="utf-8")
     documented = set(re.findall(r"^([A-Z][A-Z0-9_]*)=", text, re.MULTILINE))
     declared = {var.name for var in ENV_VARS}
 
@@ -103,12 +103,12 @@ def test_env_example_documents_every_declared_var():
 
 
 def _render_declared() -> set[str]:
-    text = (BASE_DIR / "render.yaml").read_text()
+    text = (BASE_DIR / "render.yaml").read_text(encoding="utf-8")
     return set(re.findall(r"^\s*-\s*key:\s*([A-Z][A-Z0-9_]*)", text, re.MULTILINE))
 
 
 def _render_flask_env() -> str:
-    text = (BASE_DIR / "render.yaml").read_text()
+    text = (BASE_DIR / "render.yaml").read_text(encoding="utf-8")
     match = re.search(r"-\s*key:\s*FLASK_ENV\s*\n\s*value:\s*(\S+)", text)
     assert match, "render.yaml must set FLASK_ENV explicitly"
     return match.group(1)
@@ -153,7 +153,7 @@ def test_every_deployed_environment_requires_the_signing_secrets():
 def test_render_yaml_health_check_points_at_liveness_not_readiness():
     """/health touches the database and Redis; pointing Render's restart trigger at it would
     turn a transient outage into a restart loop."""
-    text = (BASE_DIR / "render.yaml").read_text()
+    text = (BASE_DIR / "render.yaml").read_text(encoding="utf-8")
     match = re.search(r"^\s*healthCheckPath:\s*(\S+)", text, re.MULTILINE)
     assert match, "render.yaml should declare healthCheckPath explicitly"
     assert match.group(1) == "/"
