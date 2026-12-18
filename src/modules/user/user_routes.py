@@ -403,7 +403,9 @@ def public_profile(username):
 @async_handler
 def presign():
     data, status = media_controller.presign()
-    return _ok("Presigned URL generated.", data, status)
+    # The URL names a photo not uploaded yet: no small versions until a later response.
+    resp, _ = success_response("Presigned URL generated.", data, status, image_sizes=False)
+    return resp, status
 
 
 @media_bp.put("/local/<path:key>")

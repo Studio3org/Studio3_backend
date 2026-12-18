@@ -17,6 +17,18 @@ from src.modules.pieces.pieces_dao import piece_listing_state
 from src.modules.social import social_dao
 
 
+def set_like_count(d: dict, owner_id, viewer_id, count: int) -> None:
+    """A Scene's like count goes only to the artist who posted it (decided 18 Dec 2026).
+
+    Everyone else gets no `likeCount` at all, not a hidden one: the app shows them only the
+    heart (`isLiked`), and the number isn't in the response to be read.
+    """
+    if viewer_id is not None and str(owner_id) == str(viewer_id):
+        d["likeCount"] = count
+    else:
+        d.pop("likeCount", None)
+
+
 def linked_ids(post: Post) -> list[uuid.UUID]:
     """Every piece the Scene links to, in order (the older single link when that's all)."""
     if post.linked_piece_ids:

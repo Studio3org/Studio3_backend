@@ -121,7 +121,7 @@ def enrich_post_dict(db, post, viewer_id: Optional[uuid.UUID]) -> dict:
         "profilePhotoUrl": author.image,
         "isFollowing": social_dao.user_follows(db, viewer_id, author.id) if viewer_id else False,
     }
-    base["likeCount"] = social_dao.count_likes(db, "post", post.id)
+    post_extras.set_like_count(base, post.user_id, viewer_id, social_dao.count_likes(db, "post", post.id))
     base["commentCount"] = social_dao.count_comments(db, "post", post.id)
     base["isLiked"] = social_dao.user_liked(db, "post", post.id, viewer_id) if viewer_id else False
     base["isSaved"] = social_dao.user_saved(db, "post", post.id, viewer_id) if viewer_id else False
@@ -216,11 +216,16 @@ def list_for_user(username: str):
         ids = [p.id for p in posts]
         comments = social_dao.batch_comment_counts(db, "post", ids)
         saved = social_dao.batch_user_saves(db, "post", ids, viewer_id)
+        liked = social_dao.batch_user_likes(db, "post", ids, viewer_id)
+        # Like counts only for the artist looking at their own Scenes (18 Dec 2026).
+        likes = social_dao.batch_like_counts(db, "post", ids) if viewer_id == user.id else {}
         pairs = []
         for p in posts:
             d = post_to_dict(p)
             d["commentCount"] = comments.get(p.id, 0)
             d["isSaved"] = p.id in saved
+            d["isLiked"] = p.id in liked
+            post_extras.set_like_count(d, p.user_id, viewer_id, likes.get(p.id, 0))
             pairs.append((p, d))
         post_extras.add_to(db, pairs, viewer_id)
         return [d for _, d in pairs], 200
@@ -256,7 +261,7 @@ def list_saved_for_me(user_id: uuid.UUID):
                 "profilePhotoUrl": author.image if author else None,
                 "isFollowing": False,
             }
-            base["likeCount"] = like_counts.get(post.id, 0)
+            post_extras.set_like_count(base, post.user_id, user_id, like_counts.get(post.id, 0))
             base["commentCount"] = comment_counts.get(post.id, 0)
             base["isLiked"] = post.id in liked_ids
             base["isSaved"] = True

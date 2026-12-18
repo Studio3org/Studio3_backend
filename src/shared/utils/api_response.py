@@ -10,15 +10,21 @@ def success_response(
     message: str,
     data: Any = None,
     status_code: int = 200,
+    *,
+    image_sizes: bool = True,
 ):
     """Return JSON: { success: true, message, data?, imageSizes? }.
 
     imageSizes (BACKEND_CHANGES B40): the 480 and 1080 wide versions of the photos in `data`
-    that have them, by the original's URL. Left out when there are none."""
+    that have them, by the original's URL. Left out when there are none.
+
+    `image_sizes=False` skips that, for a response naming a photo that doesn't exist yet: the
+    upload presign hands out the URL before the file is uploaded, and looking it up there
+    queued the small versions too early, so they failed and waited 10 minutes to retry."""
     body = {"success": True, "message": message}
     if data is not None:
         body["data"] = data
-        if 200 <= status_code < 300:
+        if image_sizes and 200 <= status_code < 300:
             from src.shared.storage.image_sizes import sizes_for_response
 
             sizes = sizes_for_response(data)

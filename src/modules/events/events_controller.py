@@ -664,7 +664,7 @@ def list_events():
         if scope == "saved":
             if viewer_id is None:
                 raise AppError("Sign in to see your saved events.", 401)
-            events = events_dao.list_saved(db, viewer_id, limit=limit)
+            events = events_dao.list_saved(db, viewer_id, limit=limit, offset=offset)
         elif scope == "following":
             if viewer_id is None:
                 raise AppError("Sign in to see events from people you follow.", 401)

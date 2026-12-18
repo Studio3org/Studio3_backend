@@ -128,3 +128,27 @@ def test_the_job_twice_makes_them_once(db):
     image_sizes.make_sizes(key)
     row = db.get(MediaSize, key)
     assert (row.status, row.attempts, sorted(row.sizes)) == ("done", 1, ["1080", "480"])
+
+
+def test_the_upload_presign_queues_nothing_so_the_photo_is_made_first_time(db, client, auth_headers):
+    """The presign hands out the URL before the file exists: looking it up there queued the
+    small versions early, so they failed (no file) and waited 10 minutes to retry. Now the
+    first response after the upload makes them, in one attempt."""
+    owner = make_user(db, seller=True)
+    presigned = client.post("/api/media/presign", headers=auth_headers(owner),
+                            json={"purpose": "piece", "contentType": "image/jpeg"})
+    assert presigned.status_code == 200, presigned.get_json()
+    body = presigned.get_json()
+    key = body["data"]["key"]
+    assert "imageSizes" not in body
+    assert db.get(MediaSize, key) is None, "nothing queued for a photo not uploaded yet"
+
+    url = _store(key, 1920, 2560)  # the upload
+    piece = _piece_with_photo(db, owner, url)
+    _get(client, piece)
+    sizes = _get(client, piece)["imageSizes"][url]
+
+    assert sorted(sizes) == ["1080", "480"]
+    db.expire_all()
+    row = db.get(MediaSize, key)
+    assert (row.status, row.attempts) == ("done", 1)

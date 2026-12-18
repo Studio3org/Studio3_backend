@@ -231,18 +231,22 @@ def _toggle_like(target_type: str, target_id: str, like: bool):
                             title="New like",
                             body=f"{me.name} liked your {target_type}",
                         )
-            return {
-                "liked": True,
-                "likeCount": social_dao.count_likes(db, target_type, tid),
-            }, 200
+            return _like_result(db, me.id, target_type, tid, True), 200
         q.delete()
         db.commit()
-        return {
-            "liked": False,
-            "likeCount": social_dao.count_likes(db, target_type, tid),
-        }, 200
+        return _like_result(db, me.id, target_type, tid, False), 200
     finally:
         db.close()
+
+
+def _like_result(db, viewer_id, target_type: str, tid, liked: bool) -> dict:
+    """The like answer. A Scene's count goes only to its artist (decided 18 Dec 2026)."""
+    result = {"liked": liked, "likeCount": social_dao.count_likes(db, target_type, tid)}
+    if target_type == "post":
+        from src.modules.posts import post_extras
+
+        post_extras.set_like_count(result, _get_target_owner_id(db, target_type, tid), viewer_id, result["likeCount"])
+    return result
 
 
 def like_piece(piece_id: str):

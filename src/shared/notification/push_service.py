@@ -41,6 +41,37 @@ def _get_app():
         return None
 
 
+def _dead_token_errors() -> tuple:
+    """Firebase's answers that mean a token will never work again, so it is deleted.
+
+    - UnregisteredError: the app was uninstalled, or the token expired or was replaced.
+    - SenderIdMismatchError: the token belongs to another Firebase project (the old one,
+      before 21 Nov 2026).
+
+    Anything else (a timeout, Firebase being down, a bad payload) keeps the token.
+    """
+    try:
+        from firebase_admin import messaging
+    except ImportError:  # firebase_admin not installed: nothing is ever sent
+        return ()
+    return (messaging.UnregisteredError, messaging.SenderIdMismatchError)
+
+
+_DEAD_TOKEN_ERRORS = _dead_token_errors()
+
+
+def _remove_devices(db, devices) -> None:
+    """Deletes devices whose tokens Firebase reports as dead. Never raises: the push itself is
+    done. If the app is still installed it registers its current token on the next launch."""
+    try:
+        for device in devices:
+            db.delete(device)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        logger.warning("Could not remove dead push tokens: %s", e)
+
+
 def send_push(user_id: uuid.UUID, title: str, body: str, data: Optional[dict] = None) -> bool:
     """Send a push notification to all of a user's registered devices.
 
@@ -59,6 +90,7 @@ def send_push(user_id: uuid.UUID, title: str, body: str, data: Optional[dict] = 
         from firebase_admin import messaging
 
         ok_any = False
+        dead = []
         for device in devices:
             try:
                 msg = messaging.Message(
@@ -68,8 +100,13 @@ def send_push(user_id: uuid.UUID, title: str, body: str, data: Optional[dict] = 
                 )
                 messaging.send(msg, app=app)
                 ok_any = True
+            except _DEAD_TOKEN_ERRORS as e:
+                dead.append(device)
+                logger.info("Push token for device %s is dead (%s); removing it", device.id, type(e).__name__)
             except Exception as e:
                 logger.warning("Push failed for device %s: %s", device.id, e)
+        if dead:
+            _remove_devices(db, dead)
         return ok_any
     except Exception as e:
         logger.exception("send_push failed for user %s: %s", user_id, e)

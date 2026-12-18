@@ -235,7 +235,9 @@ def get_detail(collection_id: str):
                     continue
                 d = post_to_dict(target)
                 d["author"] = _author(target.user_id)
-                d["likeCount"] = post_like_counts.get(target.id, 0)
+                from src.modules.posts import post_extras
+
+                post_extras.set_like_count(d, target.user_id, viewer_id, post_like_counts.get(target.id, 0))
                 d["commentCount"] = post_comment_counts.get(target.id, 0)
                 d["isLiked"] = target.id in liked_posts
                 d["isSaved"] = target.id in saved_posts

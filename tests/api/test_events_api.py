@@ -319,6 +319,30 @@ def test_saving_an_event_is_reflected_back_to_the_saver_only(db, client, auth_he
     assert theirs.get_json()["data"]["saved"] is False
 
 
+def test_saved_events_page_past_the_list_cap_with_offset(db, client, auth_headers):
+    """More saved events than one page (the list caps at 50): offset reaches the rest, with
+    no event repeated or skipped even when several start at the same moment."""
+    host, collector = make_user(db, seller=True), make_user(db)
+    same_start = timedelta(days=3)
+    events = [make_event(db, host, status="published", starts_in=same_start, title=f"E{i}")
+              for i in range(55)]
+    for event in events:
+        client.post(f"/api/events/{event.id}/save", json={"saved": True},
+                    headers=auth_headers(collector))
+
+    def page(offset):
+        response = client.get(f"/api/events?scope=saved&limit=50&offset={offset}",
+                              headers=auth_headers(collector))
+        assert response.status_code == 200
+        return [e["id"] for e in response.get_json()["data"]["events"]]
+
+    first, second = page(0), page(50)
+
+    assert len(first) == 50 and len(second) == 5
+    assert set(first).isdisjoint(second)
+    assert set(first) | set(second) == {str(e.id) for e in events}
+
+
 def test_unsaving_removes_it(db, client, auth_headers):
     host, collector = make_user(db, seller=True), make_user(db)
     event = make_event(db, host, status="published")

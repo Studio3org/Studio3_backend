@@ -459,13 +459,19 @@ def list_from_following(
     )
 
 
-def list_saved(db: Session, viewer_id: uuid.UUID, *, limit: int = DEFAULT_LIMIT) -> list[Event]:
+def list_saved(
+    db: Session, viewer_id: uuid.UUID, *, limit: int = DEFAULT_LIMIT, offset: int = 0
+) -> list[Event]:
+    """A person's saved events, a page at a time: the app pages with `offset` past the
+    MAX_LIMIT cap so someone with more saved events than one page still sees them all."""
     saved = select(EventSave.event_id).where(EventSave.user_id == viewer_id)
     return list(
         db.execute(
             select(Event)
             .where(Event.status == EVENT_PUBLISHED, Event.id.in_(saved))
-            .order_by(Event.starts_at.asc())
+            # id breaks ties, so pages never repeat or skip events starting at the same time.
+            .order_by(Event.starts_at.asc(), Event.id.asc())
+            .offset(max(0, offset))
             .limit(_clamp(limit))
         ).scalars()
     )
