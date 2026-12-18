@@ -194,9 +194,14 @@ def pending_invites(db: Session, user_id: uuid.UUID) -> list[tuple[EventParticip
 
 # --- what the event shows ------------------------------------------------------------------------
 
-def people_view(db: Session, event: Event, viewer_id: Optional[uuid.UUID]) -> dict:
+def people_view(db: Session, event: Event, viewer_id: Optional[uuid.UUID],
+                editor: Optional[bool] = None) -> dict:
     """`cohosts` and `artists` (accepted only, everyone sees), and for those who can edit,
-    `invites` with everyone's status (spec: "the host sees Invited / Accepted")."""
+    `invites` with everyone's status (spec: "the host sees Invited / Accepted").
+
+    [editor] is [can_edit] when the caller already knows it (it was asked twice here)."""
+    if editor is None:
+        editor = can_edit(db, event, viewer_id)
     rows = db.execute(
         select(EventParticipant, User).join(User, User.id == EventParticipant.user_id)
         .where(EventParticipant.event_id == event.id).order_by(EventParticipant.sort_order)
@@ -209,12 +214,12 @@ def people_view(db: Session, event: Event, viewer_id: Optional[uuid.UUID]) -> di
         "cohosts": [person(u) for r, u in rows if r.role == ROLE_COHOST and r.status == INVITE_ACCEPTED],
         "artists": [person(u) for r, u in rows if r.role == ROLE_ARTIST and r.status == INVITE_ACCEPTED],
     }
-    if can_edit(db, event, viewer_id):
+    if editor:
         data["invites"] = [{**person(u), "role": r.role, "status": r.status} for r, u in rows]
     if viewer_id is not None:
         mine = [r for r, u in rows if r.user_id == viewer_id]
         if mine:
             data["viewerInvite"] = {"roles": sorted({r.role for r in mine}),
                                     "status": mine[0].status}
-        data["viewerCanEdit"] = can_edit(db, event, viewer_id)
+        data["viewerCanEdit"] = editor
     return data

@@ -996,7 +996,11 @@ def event_cards(db, events, viewer_id: Optional[uuid.UUID]) -> list[dict]:
 
 
 def event_to_dict(db, event: Event, viewer_id: Optional[uuid.UUID]) -> dict:
+    from src.modules.events import people_service
+
     base = event_card(db, event, viewer_id)
+    # Asked once here (a query for anyone but the host); the people and the bill both need it.
+    editor = people_service.can_edit(db, event, viewer_id)
     base.update({
         "description": event.description,
         "address": event.address,
@@ -1006,8 +1010,8 @@ def event_to_dict(db, event: Event, viewer_id: Optional[uuid.UUID]) -> dict:
         "cancellationReason": event.cancellation_reason,
         "saveCount": events_dao.count_saves(db, event.id),
         # Accepted people only; `invites` (everyone, with status) for those who can edit.
-        **_people(db, event, viewer_id),
-        "lineup": _lineup(db, event, viewer_id),
+        **people_service.people_view(db, event, viewer_id, editor=editor),
+        "lineup": _lineup(db, event, viewer_id, editor=editor),
         "auctionEndsAt": lineup_service.event_auction_close(event).isoformat(),
         "faqs": [
             {"question": f.get("question") or "", "answer": f.get("answer") or ""}
@@ -1017,7 +1021,8 @@ def event_to_dict(db, event: Event, viewer_id: Optional[uuid.UUID]) -> dict:
         # Ticketing (B22): the types on sale (all of them, with sales figures, for the host),
         # whether any cost money, and how many the viewer holds. `waitlist` is added below
         # when there is one (B22: left out otherwise).
-        **ticketing_service.event_ticket_fields(db, event, viewer_id),
+        # The viewer's ticket count is already on the card.
+        **ticketing_service.event_ticket_fields(db, event, viewer_id, ticket_count=base["ticketCount"]),
         "refundPolicy": event.refund_policy,
         "refundPolicyText": ticketing_service.refund_policy_line(event),
         "refundableUntil": _refundable_until(event),
@@ -1041,21 +1046,19 @@ def _refundable_until(event: Event) -> Optional[str]:
     return until.isoformat() if until else None
 
 
-def _people(db, event: Event, viewer_id) -> dict:
-    from src.modules.events import people_service
-
-    return people_service.people_view(db, event, viewer_id)
-
-
-def _lineup(db, event: Event, viewer_id) -> list:
+def _lineup(db, event: Event, viewer_id, editor: Optional[bool] = None) -> list:
     """Approved pieces for everyone (spec: a piece is "hidden from the event page until
     approved"); waiting and declined ones too for the host and co-hosts, and an artist sees
     their own requests."""
     from src.modules.events import people_service
 
-    editor = people_service.can_edit(db, event, viewer_id)
+    if editor is None:
+        editor = people_service.can_edit(db, event, viewer_id)
+    entries = lineup_service.list_lineup(db, event.id)
+    # Held here so the session keeps them while the loop's `db.get` calls find them.
+    loaded = _load_bill(db, entries)  # noqa: F841
     out = []
-    for entry in lineup_service.list_lineup(db, event.id):
+    for entry in entries:
         if entry.is_approved:
             out.append(lineup_entry_to_dict(db, entry, viewer_id=viewer_id, full=editor))
             continue
@@ -1063,6 +1066,21 @@ def _lineup(db, event: Event, viewer_id) -> list:
         if editor or (piece is not None and piece.user_id == viewer_id):
             out.append(lineup_entry_to_dict(db, entry, viewer_id=viewer_id, full=True))
     return out
+
+
+def _load_bill(db, entries) -> list:
+    """Every piece on the bill and its artist, in two queries for the whole bill.
+
+    `lineup_entry_to_dict` reads each with `db.get`, which finds rows already in the session
+    without asking. Without this it was two queries a piece, one after another. The rows are
+    returned so the caller holds them: the session keeps only weak references."""
+    piece_ids = {entry.piece_id for entry in entries}
+    if not piece_ids:
+        return []
+    pieces = list(db.execute(select(Piece).where(Piece.id.in_(piece_ids))).scalars())
+    artist_ids = {piece.user_id for piece in pieces}
+    artists = list(db.execute(select(User).where(User.id.in_(artist_ids))).scalars()) if artist_ids else []
+    return [*pieces, *artists]
 
 
 def _host_follow(db, event: Event, viewer_id: uuid.UUID) -> dict:

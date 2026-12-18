@@ -296,8 +296,11 @@ def type_to_dict(db: Session, ticket_type: TicketType, taken: dict, *, host=None
     return data
 
 
-def event_ticket_fields(db: Session, event: Event, viewer_id: Optional[uuid.UUID]) -> dict:
-    """`ticketTypes`, `isFree` and `ticketCount` for the event detail (B22's contract)."""
+def event_ticket_fields(db: Session, event: Event, viewer_id: Optional[uuid.UUID],
+                        ticket_count: Optional[int] = None) -> dict:
+    """`ticketTypes`, `isFree` and `ticketCount` for the event detail (B22's contract).
+
+    [ticket_count] is the viewer's, when the caller already has it (the card counts them)."""
     is_host = viewer_id is not None and viewer_id == event.host_id
     types = list_types(db, event.id, include_closed=is_host)
     taken = _taken(db, [t.id for t in types])
@@ -310,7 +313,7 @@ def event_ticket_fields(db: Session, event: Event, viewer_id: Optional[uuid.UUID
     return {
         "ticketTypes": [type_to_dict(db, t, taken, host=host, waiting=waiting) for t in types],
         "isFree": not any(t.price_cents > 0 for t in types if t.closed_at is None),
-        "ticketCount": viewer_ticket_count(db, event.id, viewer_id),
+        "ticketCount": ticket_count if ticket_count is not None else viewer_ticket_count(db, event.id, viewer_id),
     }
 
 
