@@ -464,7 +464,35 @@ def refresh():
         if not user or user.hidden_at is not None or user.deleted_at is not None:
             raise AppError(UNAUTHORIZED, 401)
         revoke_by_id(db, token_id)
-        return _issue_session_and_tokens(user, request)
+        return _refresh_tokens(user, row.session_id, request)
+    finally:
+        db.close()
+
+
+def _refresh_tokens(user, session_id: str, request_obj):
+    """A new access token and refresh token for the same session: the device stays the one
+    session it signed in as.
+
+    Refresh used to start a new Redis session each time and never end the old one. Sessions
+    have no expiry, so every signed-in phone added one key per refresh (every 15 minutes of
+    use) for good, and logging out ended only the newest. "Log out of all devices" and
+    password resets scan every session key, so they slowed as the keys piled up."""
+    db = SessionLocal()
+    try:
+        access_token = sign_access_token({"sub": str(user.id), "sessionId": session_id})
+        secret = secrets.token_hex(32)
+        expires_at = datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_DAYS)
+        row = create_refresh_token(db, user.id, _hash_refresh_secret(secret), session_id, expires_at)
+        cookie_opts = {
+            "value": f"{row.id}.{secret}",
+            "max_age": COOKIE_MAX_AGE,
+            **refresh_cookie_flags(request_obj),
+        }
+        return (
+            {"accessToken": access_token, "user": user_to_dict(db, user)},
+            200,
+            {"set_refresh_cookie": cookie_opts},
+        )
     finally:
         db.close()
 
