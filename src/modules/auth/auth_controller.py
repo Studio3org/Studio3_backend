@@ -64,7 +64,7 @@ from src.modules.sessions.refresh_token_dao import (
     revoke_by_id,
     revoke_all_for_user,
 )
-from src.modules.user.user_serializers import user_to_dict
+from src.modules.user.user_serializers import auth_user_dict, user_to_dict
 from src.shared.config.cors import refresh_cookie_flags
 
 SALT_ROUNDS = int(os.getenv("SALT_ROUNDS", "10"))
@@ -489,7 +489,8 @@ def _refresh_tokens(user, session_id: str, request_obj):
             **refresh_cookie_flags(request_obj),
         }
         return (
-            {"accessToken": access_token, "user": user_to_dict(db, user)},
+            # The session's own fields, not the whole profile (~10 queries the app ignores).
+            {"accessToken": access_token, "user": auth_user_dict(user)},
             200,
             {"set_refresh_cookie": cookie_opts},
         )

@@ -57,7 +57,7 @@ def world(monkeypatch):
         session_service, "find_session",
         lambda session_id: {"userId": str(user.id)} if session_id in state.live_sessions else None,
     )
-    monkeypatch.setattr(auth_controller, "user_to_dict", lambda db, u: {"username": "kai"})
+    monkeypatch.setattr(auth_controller, "auth_user_dict", lambda u: {"username": "kai"})
     return state
 
 
@@ -103,3 +103,35 @@ def test_a_token_hashed_with_bcrypt_before_still_refreshes(world):
     world.old.hashed_token = bcrypt.hashpw(world.secret.encode(), bcrypt.gensalt(rounds=4)).decode()
     _, status, _ = _refresh(f"{world.old.id}.{world.secret}")
     assert status == 200
+
+
+def test_the_refresh_user_says_what_the_full_profile_says(monkeypatch):
+    """`auth_user_dict` is a slice of `user_to_dict`: same keys, same values, so the app
+    reads the same account from a refresh as from a login."""
+    from src.modules.bids import auction_list_fields
+    from src.modules.orders import orders_dao
+    from src.modules.pieces import pieces_dao
+    from src.modules.social import social_dao
+    from src.modules.user import collected, user_serializers
+    from src.shared.models.user import User
+
+    for module, name, value in [
+        (social_dao, "count_followers", 3), (social_dao, "count_following", 4),
+        (social_dao, "count_user_saves", 5), (orders_dao, "count_buyer_collected", 0),
+        (collected, "count_artists", 0),
+    ]:
+        monkeypatch.setattr(module, name, lambda *a, _v=value, **k: _v)
+    monkeypatch.setattr(pieces_dao, "list_user_pieces", lambda db, uid: [])
+    monkeypatch.setattr(pieces_dao, "list_saved_pieces", lambda db, uid: [])
+    monkeypatch.setattr(auction_list_fields, "add_to", lambda db, pairs: None)
+    monkeypatch.setattr(user_serializers, "_compute_banner", lambda db, u: None)
+
+    user = User(id=uuid.uuid4(), username="kai", name="Kai", email="kai@example.com", image="https://m/k.jpg",
+                email_verified=True, onboarding_complete=True, role="artist", roles=["artist", "collector"],
+                seller_enabled=True, is_admin=False, terms_version="2026-01", privacy_version="2026-01",
+                terms_accepted_at=datetime(2026, 1, 2, tzinfo=timezone.utc), theme_preference="dark",
+                account_state="active")
+    light = user_serializers.auth_user_dict(user)
+    full = user_serializers.user_to_dict(None, user)
+    assert {k: full[k] for k in light} == light
+    assert "savedPieces" not in light and "followersCount" not in light

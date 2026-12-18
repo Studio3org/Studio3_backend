@@ -159,3 +159,35 @@ def user_to_dict(
 
         data.update(state_dict(user))
     return data
+
+
+def auth_user_dict(user: User) -> dict:
+    """The account's own fields the apps keep for the signed-in session (the app's `AuthUser`
+    and theme), for a token refresh.
+
+    Refresh used to send the whole profile (`user_to_dict`): follower, following, piece
+    (every piece loaded to count them), save, collected and artist counts, the banner and
+    20 saved pieces with their auctions. That was ~10 queries on every refresh, which the
+    app throws away. Every field here is spelled as `user_to_dict` spells it, so a client
+    reading either gets the same answer."""
+    from src.modules.user.account_lifecycle import state_dict
+
+    return {
+        "username": user.username,
+        "name": user.name,
+        "profilePhotoUrl": user.image,
+        "email": user.email,
+        "emailVerified": user.email_verified,
+        "onboardingComplete": user.onboarding_complete,
+        "role": user.role,
+        "roles": list(user.roles) if user.roles is not None else ([user.role] if user.role else []),
+        "sellerEnabled": user.seller_enabled,
+        "isSeller": user.seller_enabled,
+        "isAdmin": bool(user.is_admin),
+        "termsAcceptedAt": user.terms_accepted_at.isoformat() if user.terms_accepted_at else None,
+        "termsVersion": user.terms_version,
+        "privacyVersion": user.privacy_version,
+        "currentTermsVersion": CURRENT_TERMS_VERSION,
+        "themePreference": user.theme_preference,
+        **state_dict(user),
+    }
