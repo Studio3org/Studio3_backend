@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from src.shared.config.database import SessionLocal
 from src.shared.constants import CURRENT_PRIVACY_VERSION, CURRENT_TERMS_VERSION
+from src.shared.moderation.text_filter import ensure_clean
 from src.shared.utils.app_error import AppError
 from src.shared.utils.messages import (
     OTP_SENT,
@@ -311,6 +312,7 @@ def register():
         raise AppError(USERNAME_REQUIRED, 400)
     if not name:
         raise AppError(NAME_REQUIRED, 400)
+    ensure_clean(name, "name")
     if not email:
         raise AppError(EMAIL_REQUIRED, 400)
     if not password or len(password) < MIN_PASSWORD_LEN:

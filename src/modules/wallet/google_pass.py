@@ -70,6 +70,8 @@ def ticket_object(issuer: str, *, event, ticket, type_name: str, code: str, posi
         "textModulesData": [
             {"id": "when", "header": "When", "body": local_time_label(event)},
             {"id": "position", "header": "Ticket", "body": f"{position} of {count}"},
+            # The issuer's contact, as on the Apple pass (App Store guideline 1.5).
+            {"id": "contact", "header": "Questions about this ticket", "body": "Studio 3 · support@studio-3.co"},
         ],
     }
     if holder_name:

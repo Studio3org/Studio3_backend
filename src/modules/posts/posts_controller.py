@@ -8,6 +8,7 @@ from sqlalchemy import select
 from src.shared.config.database import SessionLocal
 from src.shared.models.user import User
 from src.shared.storage.s3_service import validate_user_media_url
+from src.shared.moderation.text_filter import ensure_clean_fields
 from src.shared.utils.app_error import AppError
 from src.shared.utils.ids import parse_uuid
 from src.modules.auth.auth_dao import find_user_by_username
@@ -30,10 +31,15 @@ from src.modules.user import drafts
 MAX_SCENE_PHOTOS = 10
 
 
+# Text other people read (App Store guideline 1.2: filtered before it is posted).
+_TEXT_FIELDS = ("caption", "location")
+
+
 def create():
     body = request.get_json() or {}
     if body.get("isForSale") or body.get("priceCents"):
         raise AppError("Posts cannot be listed for sale.", 400)
+    ensure_clean_fields(body, _TEXT_FIELDS)
     db = SessionLocal()
     try:
         user = get_user_by_id(db, uuid.UUID(g.user["id"]))
@@ -153,6 +159,7 @@ def get_detail(post_id: str, viewer_id: Optional[uuid.UUID] = None):
 
 def patch(post_id: str):
     body = request.get_json() or {}
+    ensure_clean_fields(body, _TEXT_FIELDS)
     db = SessionLocal()
     try:
         user = get_user_by_id(db, uuid.UUID(g.user["id"]))

@@ -2,19 +2,14 @@
 
 from __future__ import annotations
 
+from src.shared.moderation.text_filter import is_objectionable_username
 from src.shared.username.blocklist import is_blocked
-
-# Minimal profanity filter for V1 — extend via config file later.
-PROFANITY: frozenset[str] = frozenset({"badword"})
 
 
 def is_profane(normalized: str) -> bool:
-    if normalized in PROFANITY:
-        return True
-    for token in normalized.replace(".", "_").split("_"):
-        if token and token in PROFANITY:
-            return True
-    return False
+    """Slurs and threats, from the same list as every other text (App Store guideline 1.2):
+    the words between dots and underscores, and the unmistakable ones hidden inside the name."""
+    return is_objectionable_username(normalized)
 
 
 def validate_blocked(normalized: str) -> str | None:

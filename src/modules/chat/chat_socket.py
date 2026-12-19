@@ -10,6 +10,9 @@ from flask import request
 from flask_socketio import join_room, leave_room, emit
 
 from src.shared.config.database import SessionLocal
+from src.shared.moderation.text_filter import CODE as OBJECTIONABLE_CODE
+from src.shared.moderation.text_filter import MESSAGE as OBJECTIONABLE_MESSAGE
+from src.shared.moderation.text_filter import is_objectionable
 from src.shared.realtime.socketio_instance import socketio
 from src.shared.utils.app_error import AppError
 from src.shared.utils.jwt_utils import verify_access_token
@@ -135,8 +138,14 @@ def on_message_send(data):
     except AppError as exc:
         emit("message:error", {"error": exc.message})
         return
+    # Same text rules as the REST send: trimmed, at most 2,000 characters, and filtered for
+    # slurs and threats before it is sent (App Store guideline 1.2).
+    body = body.strip()[:2000] or None if isinstance(body, str) else None
     if not body and not media["image_url"] and not media["video_url"]:
         emit("message:error", {"error": "body, imageUrl or videoUrl is required."})
+        return
+    if is_objectionable(body):
+        emit("message:error", {"error": OBJECTIONABLE_MESSAGE, "code": OBJECTIONABLE_CODE})
         return
 
     db = SessionLocal()

@@ -4,6 +4,7 @@ import uuid
 from flask import request, g
 
 from src.shared.config.database import SessionLocal
+from src.shared.moderation.text_filter import ensure_clean_fields
 from src.shared.utils.app_error import AppError
 from src.shared.utils.ids import parse_uuid
 from src.modules.auth.auth_dao import find_user_by_username
@@ -86,6 +87,8 @@ def create():
     name = (body.get("name") or "").strip()
     if not name:
         raise AppError("Series name is required.", 400)
+    # Shown on the profile (App Store guideline 1.2: filtered before it is posted).
+    ensure_clean_fields(body, ("name", "description"))
     piece_ids = _parse_piece_ids(body.get("pieceIds"))
     db = SessionLocal()
     try:
@@ -113,6 +116,7 @@ def create():
 
 def patch(series_id: str):
     body = request.get_json() or {}
+    ensure_clean_fields(body, ("name", "description"))
     db = SessionLocal()
     try:
         series = _require_owned_series(db, parse_uuid(series_id, "Series not found."), uuid.UUID(g.user["id"]))
