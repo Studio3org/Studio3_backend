@@ -27,6 +27,8 @@ from src.shared.templates.ticket_email import local_time_label
 ASSETS = Path(__file__).resolve().parent / "assets"
 IMAGE_FILES = ("icon.png", "icon@2x.png", "icon@3x.png", "logo.png")
 
+SUPPORT_EMAIL = "support@studio-3.co"
+
 PKPASS_MIME = "application/vnd.apple.pkpass"
 PKPASSES_MIME = "application/vnd.apple.pkpasses"
 
@@ -88,6 +90,10 @@ def pass_json(creds: AppleCredentials, *, event, ticket, type_name: str, code: s
                   if event.address else []),
                 {"key": "entry", "label": "Entry",
                  "value": "Each ticket can be checked in once. Bring your ID for age-limited events."},
+                # The issuer's contact (App Store guideline 1.5: Wallet passes must include
+                # valid contact information from the issuer). Wallet makes the address a link.
+                {"key": "contact", "label": "Questions about this ticket",
+                 "value": f"Studio 3 · {SUPPORT_EMAIL}"},
             ],
         },
     }
