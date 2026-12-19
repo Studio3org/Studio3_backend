@@ -123,8 +123,25 @@ def follow_user_to_dict(user: User) -> dict:
 
 
 def count_user_saves(db: Session, user_id: uuid.UUID) -> int:
-    """Number of pieces/posts this user has saved."""
-    return db.execute(select(func.count(Save.id)).where(Save.user_id == user_id)).scalar_one()
+    """Number of pieces/posts this user has saved that they can still see.
+
+    The subqueries go through the hidden-accounts filter (account_hiding), so a save of a
+    deactivated or deleted artist's piece stops counting, as it stops showing in the list
+    (store check, 19 Dec 2026)."""
+    from sqlalchemy import and_, or_
+
+    from src.shared.models.piece import Piece
+    from src.shared.models.post import Post
+
+    return db.execute(
+        select(func.count(Save.id)).where(
+            Save.user_id == user_id,
+            or_(
+                and_(Save.target_type == "piece", Save.target_id.in_(select(Piece.id))),
+                and_(Save.target_type == "post", Save.target_id.in_(select(Post.id))),
+            ),
+        )
+    ).scalar_one()
 
 
 def batch_like_counts(db: Session, target_type: str, target_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:

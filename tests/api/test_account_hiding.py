@@ -9,7 +9,7 @@ from src.modules.auth.auth_controller import _hash_password
 from src.modules.chat import chat_dao
 from src.shared.models.dispute import Dispute
 from src.shared.models.refund import Refund
-from src.shared.models.social import Comment, Follow, Like
+from src.shared.models.social import Comment, Follow, Like, Save
 from src.shared.models.user import User
 from tests.factories import make_order, make_piece, make_user
 
@@ -72,6 +72,24 @@ def test_their_likes_comments_and_follows_drop_out_of_counts(db, client, auth_he
     # And back exactly as it was.
     assert _login(client, leaving).status_code == 200
     assert counts() == (1, 1, 1)
+
+
+def test_a_save_of_a_hidden_artists_piece_stops_counting(db, client, auth_headers):
+    """Store check, 19 Dec 2026: the profile said 1 save while the list showed none."""
+    artist = _person(db, username="savedartist")
+    piece = make_piece(db, artist, status="live", is_for_sale=False)
+    saver = make_user(db)
+    db.add(Save(user_id=saver.id, target_type="piece", target_id=piece.id))
+    db.commit()
+
+    def saves():
+        return client.get("/api/user/me", headers=auth_headers(saver)).get_json()["data"]["savesCount"]
+
+    assert saves() == 1
+    assert _leave(client, auth_headers, artist).status_code == 200
+    assert saves() == 0
+    assert _login(client, artist).status_code == 200  # back again
+    assert saves() == 1
 
 
 def test_a_sold_piece_stays_visible_to_its_buyer(db, client, auth_headers):
