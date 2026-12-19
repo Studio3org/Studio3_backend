@@ -9,6 +9,7 @@ from src.shared.config.database import SessionLocal
 from src.shared.models.piece import Piece
 from src.shared.models.user import User
 from src.shared.storage.s3_service import validate_user_media_url
+from src.shared.moderation.text_filter import ensure_clean_fields
 from src.shared.utils.app_error import AppError
 from src.shared.utils.ids import parse_uuid
 from src.modules.user import drafts
@@ -201,6 +202,14 @@ def _extract_images(body: dict) -> list[dict]:
     return []
 
 
+# Text other people read (App Store guideline 1.2: filtered before it is posted). Checked
+# in _apply_details, which create and patch both run first.
+_TEXT_FIELDS = (
+    "title", "caption", "medium", "mediums", "materials", "styleTags", "altText", "location",
+    "framingMounting", "provenance", "handlingNotes", "edition",
+)
+
+
 def _apply_details(body: dict) -> dict:
     """Normalises the Additional details and the medium list from the posting flow.
 
@@ -208,6 +217,7 @@ def _apply_details(body: dict) -> dict:
     when the list is given, so a client sending only the list still sets the filterable
     medium. Returns the keys to merge into the body.
     """
+    ensure_clean_fields(body, _TEXT_FIELDS)
     out = {}
     if "mediums" in body:
         mediums = body.get("mediums")

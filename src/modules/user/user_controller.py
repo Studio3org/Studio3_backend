@@ -8,6 +8,7 @@ from src.shared.constants import CURRENT_PRIVACY_VERSION, CURRENT_TERMS_VERSION
 from src.shared.storage.s3_service import validate_user_media_url, migrate_user_prefix
 from src.shared.username.claim import change_username
 from src.shared.username.constants import RATE_USERNAME_CHANGE_PER_USER
+from src.shared.moderation.text_filter import ensure_clean, ensure_clean_fields
 from src.shared.utils.app_error import AppError
 from src.shared.utils.rate_limit import rate_limit_user
 from src.modules.auth.auth_dao import find_user_by_username_or_history
@@ -78,8 +79,16 @@ def accept_terms():
         db.close()
 
 
+# Profile text other people read (App Store guideline 1.2: filtered before it is saved).
+_PROFILE_TEXT_FIELDS = (
+    "name", "bio", "location", "pronouns", "website", "instagram", "twitter", "category", "tags",
+    "profileMediums",
+)
+
+
 def patch_me():
     body = request.get_json() or {}
+    ensure_clean_fields(body, _PROFILE_TEXT_FIELDS)
     db = SessionLocal()
     try:
         user = get_user_by_id(db, uuid.UUID(g.user["id"]))
@@ -333,6 +342,7 @@ def seller_enable():
     location = (body.get("location") or "").strip()
     if not location and not body.get("useProfileLocation"):
         raise AppError("Seller location is required.", 400)
+    ensure_clean(location, "location")
     db = SessionLocal()
     try:
         user = get_user_by_id(db, uuid.UUID(g.user["id"]))

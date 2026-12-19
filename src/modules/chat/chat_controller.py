@@ -7,6 +7,7 @@ from flask import request, g
 from sqlalchemy import select
 
 from src.shared.config.database import SessionLocal
+from src.shared.moderation.text_filter import ensure_clean
 from src.shared.utils.app_error import AppError
 from src.shared.utils.ids import parse_uuid
 from src.shared.realtime.socketio_instance import socketio
@@ -319,6 +320,8 @@ def start_conversation():
     media = chat_dao.message_media(body)
     if not other_username or (not message_text and not media["image_url"] and not media["video_url"]):
         raise AppError("username and message (or imageUrl or videoUrl) are required.", 400)
+    # Filtered before it is sent (App Store guideline 1.2).
+    ensure_clean(message_text, "message")
     # Started from a piece page (B9): the chat remembers the piece.
     piece_id = None
     if body.get("pieceId"):
@@ -386,6 +389,7 @@ def send_message(conversation_id: str):
     media = chat_dao.message_media(body)
     if not text and not media["image_url"] and not media["video_url"]:
         raise AppError("body, imageUrl or videoUrl is required.", 400)
+    ensure_clean(text, "body")
     db = SessionLocal()
     try:
         me_id = uuid.UUID(g.user["id"])

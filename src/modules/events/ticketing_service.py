@@ -59,6 +59,7 @@ from src.shared.models.ticketing import (
 )
 from src.shared.models.user import User
 from src.shared.ticketing import ticket_codes
+from src.shared.moderation.text_filter import ensure_clean_fields
 from src.shared.utils.app_error import AppError
 from src.shared.utils.logger import get_logger
 
@@ -105,6 +106,8 @@ def _time_or_none(raw, field: str) -> Optional[datetime]:
 
 
 def _apply_type_fields(ticket_type: TicketType, body: dict, *, creating: bool) -> None:
+    # Ticket names and what they include are shown to guests (guideline 1.2).
+    ensure_clean_fields(body, ("name", "includes"))
     if creating or "name" in body:
         name = (body.get("name") or "").strip()
         if not name:

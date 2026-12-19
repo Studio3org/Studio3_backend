@@ -11,6 +11,7 @@ from src.shared.models.social import Follow, Like, Comment, Save
 from src.shared.models.user import User
 from src.shared.models.piece import Piece
 from src.shared.models.post import Post
+from src.shared.moderation.text_filter import ensure_clean
 from src.shared.utils.app_error import AppError
 from src.shared.utils.ids import parse_uuid
 from src.modules.auth.auth_dao import find_user_by_username
@@ -330,6 +331,8 @@ def add_comment(target_type: str, target_id: str):
     text = (body.get("body") or "").strip()
     if not text:
         raise AppError("Comment body is required.", 400)
+    # Filtered before it is posted (App Store guideline 1.2).
+    ensure_clean(text, "body")
     db = SessionLocal()
     try:
         me = get_user_by_id(db, uuid.UUID(g.user["id"]))

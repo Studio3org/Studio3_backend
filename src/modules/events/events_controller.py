@@ -28,6 +28,7 @@ from src.shared.models.ticketing import (
     WaitlistEntry,
 )
 from src.shared.models.user import User
+from src.shared.moderation.text_filter import ensure_clean_fields
 from src.shared.utils.app_error import AppError
 from src.shared.utils.logger import get_logger
 from src.modules.admin import audit_service
@@ -102,8 +103,13 @@ def _parse_time(raw, field: str) -> datetime:
 
 # --- host: create and edit ------------------------------------------------------------------
 
+# Event text guests read (App Store guideline 1.2: filtered before it is posted).
+_TEXT_FIELDS = ("title", "description", "venueName", "address", "city", "faqs")
+
+
 def create():
     body = request.get_json() or {}
+    ensure_clean_fields(body, _TEXT_FIELDS)
     db = SessionLocal()
     try:
         host = get_user_by_id(db, _viewer_id())
@@ -139,6 +145,7 @@ def create():
 
 def patch(event_id: str):
     body = request.get_json() or {}
+    ensure_clean_fields(body, _TEXT_FIELDS)
     db = SessionLocal()
     try:
         event, viewer_id = _require_editor(db, event_id)
@@ -386,6 +393,8 @@ def publish(event_id: str):
 def cancel(event_id: str):
     """Call the event off, and take down everything it listed."""
     body = request.get_json(silent=True) or {}
+    # The reason and the message go to every guest.
+    ensure_clean_fields(body, ("reason", "message"))
     reason = (body.get("reason") or "").strip()[:200] or "Event cancelled"
     db = SessionLocal()
     try:
@@ -1346,6 +1355,8 @@ def reschedule(event_id: str):
     from src.modules.events import event_changes
 
     body = request.get_json(silent=True) or {}
+    # The message goes to everyone with a ticket.
+    ensure_clean_fields(body, ("message",))
     db = SessionLocal()
     try:
         event, viewer_id = _require_host(db, event_id)
