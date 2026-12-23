@@ -11,6 +11,7 @@ from flask import request, g
 from sqlalchemy import select
 
 from src.shared.config.database import SessionLocal
+from src.shared.config.stripe_client import stripe_configured
 from src.shared.models.auction import (
     AUCTION_AWAITING_PAYMENT,
     HOLD_CAPTURED,
@@ -135,6 +136,11 @@ def collect(piece_id: str):
             raise AppError("Piece not found.", 404)
         if piece.user_id == buyer.id:
             raise AppError("Cannot purchase your own piece.", 400)
+        # Collect again after closing the payment sheet: release this buyer's own unpaid order
+        # for the piece first (Stripe confirms nothing was paid), so it isn't "reserved" by them.
+        if piece.listing_type == "fixed":
+            stale_orders.release_buyers_unpaid_order(db, buyer.id, piece.id)
+            db.refresh(piece)
         # Checked here as well as inside create_order, which is authoritative under the row
         # lock. Doing it up front means an auction gets the right error ("place a bid
         # instead") rather than whatever the next unrelated check happens to fail on — the
@@ -307,7 +313,14 @@ def settle_paid_without_stripe(db, order) -> None:
     """Mark an order paid with no payment provider (development): the same steps the Stripe
     webhook takes — order paid, auction sold, courier queued, piece sold, payout row, ledger —
     then the buyer and seller are told. Shared by the confirm endpoint and Phase 7b's
-    automatic charge after an auction win."""
+    automatic charge after an auction win.
+
+    Also used in production for an auction order with nothing left to pay (the hammer price
+    was captured at close). What production must never do is settle an order because Stripe
+    is missing: that fails here instead of handing out free artwork. (Production also refuses
+    to start without the key; this is the second lock.)"""
+    if not stripe_configured() and (os.getenv("FLASK_ENV") or "").strip().lower() == "production":
+        raise AppError("Payments are not configured.", 503, is_operational=False)
     orders_dao.transition_order(db, order, "paid", commit=False)
     auction_dao.mark_sold_for_order(db, order)  # PAY-3: sold only once paid
     from src.modules.shipping import booking_service

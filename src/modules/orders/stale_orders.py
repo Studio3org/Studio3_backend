@@ -25,7 +25,8 @@ from sqlalchemy import select
 
 from src.shared.config.database import SessionLocal
 from src.shared.config.stripe_client import get_stripe, stripe_configured
-from src.shared.models.order import Order
+from src.shared.models.order import Order, OrderItem
+from src.shared.utils.app_error import AppError
 from src.shared.utils.logger import get_logger
 from src.modules.orders import orders_dao
 
@@ -98,3 +99,42 @@ def expire_abandoned_orders() -> int:
         return released
     finally:
         db.close()
+
+
+def release_buyers_unpaid_order(db, buyer_id, piece_id) -> None:
+    """Free a fixed-price piece this buyer is already holding with an unpaid order.
+
+    Closing the payment sheet leaves the order `pending_payment` and the piece `reserved`, so
+    without this the same buyer tapping Collect again would be told the piece isn't available
+    until the sweep above runs. Same rule as the sweep: Stripe must agree nothing was paid
+    (the intent is cancelled first, so it can never be confirmed later). If Stripe says the
+    earlier payment is processing or done, the order is left alone and the buyer is told.
+    Auction orders (`prepaid_cents` > 0) are never touched.
+    """
+    order_ids = db.execute(
+        select(Order.id)
+        .join(OrderItem, OrderItem.order_id == Order.id)
+        .where(
+            Order.buyer_id == buyer_id,
+            OrderItem.piece_id == piece_id,
+            Order.status == "pending_payment",
+            Order.prepaid_cents == 0,
+        )
+    ).scalars().all()
+
+    for order_id in order_ids:
+        order = orders_dao.get_order_for_update(db, order_id)
+        if not order or order.status != "pending_payment" or order.prepaid_cents:
+            db.rollback()
+            continue
+        if not stripe_agrees_unpaid(order):
+            db.rollback()
+            raise AppError(
+                "Your last payment for this piece is still going through. "
+                "Check your orders in a minute.",
+                409,
+            )
+        orders_dao.transition_order(db, order, "cancelled", commit=False)
+        orders_dao.release_pieces(db, order, commit=False)
+        db.commit()
+        logger.info("Released order %s: its buyer started checkout for the piece again.", order.id)

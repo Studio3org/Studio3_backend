@@ -58,6 +58,15 @@ def commission_bps() -> int:
     return max(0, min(value, 10000))
 
 
+# What a buyer can pay a checkout with: a card, which is also how Apple Pay and Google Pay
+# reach Stripe (each wallet hands Stripe a card), plus Link, Stripe's saved-card wallet.
+# Named here rather than left to the Dashboard ("automatic payment methods") on purpose:
+# the Dashboard had bank debits, Cash App Pay, Amazon Pay, Klarna and Affirm switched on, and
+# those showed up in the card form. They settle later or by redirect, and refunds, the
+# 15-minute hold on unpaid orders and payouts are built around cards that settle at once.
+CHECKOUT_PAYMENT_METHOD_TYPES = ["card", "link"]
+
+
 def get_stripe():
     """Return the configured `stripe` module. Raises if no key is set."""
     global _configured

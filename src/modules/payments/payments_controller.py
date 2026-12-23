@@ -4,7 +4,12 @@ import uuid
 from flask import g, request
 
 from src.shared.config.database import SessionLocal
-from src.shared.config.stripe_client import get_stripe, platform_currency, stripe_configured
+from src.shared.config.stripe_client import (
+    CHECKOUT_PAYMENT_METHOD_TYPES,
+    get_stripe,
+    platform_currency,
+    stripe_configured,
+)
 from src.shared.utils.app_error import AppError
 from src.shared.utils.ids import parse_uuid
 from src.shared.utils.logger import get_logger
@@ -60,7 +65,7 @@ def create_payment_intent(order_id: str):
             # order_id in metadata means the webhook can find the order even if our
             # payment_reference write lost a race with Stripe's delivery.
             metadata={"order_id": str(order.id), "buyer_id": str(order.buyer_id)},
-            automatic_payment_methods={"enabled": True},
+            payment_method_types=CHECKOUT_PAYMENT_METHOD_TYPES,
             idempotency_key=f"pi:{order.id}",
         )
         order.payment_provider = "stripe"

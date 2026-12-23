@@ -264,6 +264,9 @@ class StripeStub:
             "status": "requires_capture" if manual else "requires_payment_method",
             "transfer_group": kwargs.get("transfer_group"),
             "metadata": kwargs.get("metadata", {}),
+            # Recorded so tests can assert which methods a checkout offers.
+            "payment_method_types": kwargs.get("payment_method_types"),
+            "automatic_payment_methods": kwargs.get("automatic_payment_methods"),
         }
         if manual:
             charge = self.add_charge(

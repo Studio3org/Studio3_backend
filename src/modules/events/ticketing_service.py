@@ -20,6 +20,7 @@ Built to the ticketing spec of 25 Oct 2026 (BACKEND_CHANGES B22). The rules that
 """
 from __future__ import annotations
 
+import os
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -29,7 +30,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from src.shared.config import commission as commission_policy
-from src.shared.config.stripe_client import get_stripe, platform_currency, stripe_configured
+from src.shared.config.stripe_client import (
+    CHECKOUT_PAYMENT_METHOD_TYPES,
+    get_stripe,
+    platform_currency,
+    stripe_configured,
+)
 from src.shared.config.tax import tax_cents
 from src.shared.models.event import (
     EVENT_PUBLISHED,
@@ -489,6 +495,9 @@ def place_order(db: Session, event: Event, buyer: User, raw_items, email: Option
     waitlist_service.attach_order(db, order)
     waitlist_service.note_stock(db, event)
 
+    if order.total_cents > 0 and not stripe_configured() and _is_production():
+        # Second lock behind settings.py: paid tickets are never issued without Stripe.
+        raise AppError("Payments are not configured.", 503, is_operational=False)
     if order.total_cents == 0 or not stripe_configured():
         # Free tickets, or development without Stripe: issue now, as an art order's dev-mode
         # confirm does. Production always has Stripe (settings.py requires it).
@@ -510,7 +519,7 @@ def place_order(db: Session, event: Event, buyer: User, raw_items, email: Option
                 "event_id": str(event.id),
                 "buyer_id": str(buyer.id),
             },
-            automatic_payment_methods={"enabled": True},
+            payment_method_types=CHECKOUT_PAYMENT_METHOD_TYPES,
             receipt_email=order.email,
             idempotency_key=f"ticket_pi:{order.id}",
         )
@@ -932,3 +941,7 @@ def send_confirmation(order_id: str) -> None:
     finally:
         db.close()
 
+
+
+def _is_production() -> bool:
+    return (os.getenv("FLASK_ENV") or "").strip().lower() == "production"
