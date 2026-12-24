@@ -111,12 +111,29 @@ def rank_feed_events(
     return sorted(events, key=key)
 
 
-def feed_slot(count: int) -> int:
-    """Where the event goes in a page of `count` items: after the third, or at the end of a
-    shorter page; -1 for an empty page (an event alone is not a feed)."""
+def feed_slot(item_times: list, posted_at: Optional[datetime] = None) -> int:
+    """Where the event goes in a page of items posted at `item_times` (newest first): by when
+    it was posted, like everything else in the feed (23 Dec 2026), so a new event is on top.
+    Without a posted time, after the third item (or at the end of a shorter page). -1 for an
+    empty page (an event alone is not a feed)."""
+    count = len(item_times)
     if count <= 0:
         return -1
-    return min(FEED_SLOT, count)
+    if posted_at is None:
+        return min(FEED_SLOT, count)
+
+    def utc(t: datetime) -> datetime:
+        # A time without a zone is UTC (how the server stores them).
+        return t if t.tzinfo is not None else t.replace(tzinfo=timezone.utc)
+
+    at = utc(posted_at)
+    return sum(1 for t in item_times if t is not None and utc(t) > at)
+
+
+def posted_at(event: Event) -> Optional[datetime]:
+    """When an event went up: published, or made (an event published before the time was
+    kept)."""
+    return getattr(event, "published_at", None) or getattr(event, "created_at", None)
 
 
 def feed_event(

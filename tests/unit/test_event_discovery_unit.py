@@ -55,8 +55,30 @@ def test_without_a_location_or_follows_it_is_the_soonest():
 
 
 @pytest.mark.parametrize("count, slot", [(0, -1), (1, 1), (3, 3), (20, 3)])
-def test_the_feed_event_goes_after_the_third_item(count, slot):
-    assert event_discovery.feed_slot(count) == slot
+def test_without_a_posted_time_the_feed_event_goes_after_the_third_item(count, slot):
+    now = datetime.now(timezone.utc)
+    assert event_discovery.feed_slot([now] * count) == slot
+
+
+def test_the_feed_event_goes_by_when_it_was_posted():
+    """Newest first, events too (23 Dec 2026): a new event goes on top, an older one among
+    the posts by time, the oldest at the end; never on an empty page."""
+    now = datetime.now(timezone.utc)
+    items = [now - timedelta(hours=h) for h in (1, 5, 30, 72)]
+    assert event_discovery.feed_slot(items, now) == 0
+    assert event_discovery.feed_slot(items, now - timedelta(hours=10)) == 2
+    assert event_discovery.feed_slot(items, now - timedelta(days=9)) == 4
+    assert event_discovery.feed_slot([], now) == -1
+    # A time stored without a zone is UTC.
+    naive = (now - timedelta(hours=10)).replace(tzinfo=None)
+    assert event_discovery.feed_slot(items, naive) == 2
+
+
+def test_an_event_is_posted_when_published_or_else_made():
+    made = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    published = datetime(2026, 12, 3, tzinfo=timezone.utc)
+    assert event_discovery.posted_at(SimpleNamespace(published_at=published, created_at=made)) == published
+    assert event_discovery.posted_at(SimpleNamespace(published_at=None, created_at=made)) == made
 
 
 class _Capture:
@@ -158,6 +180,21 @@ def test_one_event_after_the_third_item_of_the_first_page(monkeypatch):
 
     assert [i.get("type") for i in items] == [None, None, None, "event", None, None]
     assert items[3]["event"] == {"id": str(event.id)}
+
+
+def test_a_new_event_goes_on_top_and_an_older_one_among_the_posts_by_time(monkeypatch):
+    now = datetime.now(timezone.utc)
+    posts = [{"id": i, "createdAt": (now - timedelta(hours=2 * i + 1)).isoformat()} for i in range(5)]
+    for posted, at in ((now, 0), (now - timedelta(hours=4), 2)):
+        event = SimpleNamespace(**{**vars(_event(3)), "published_at": posted, "created_at": posted})
+        monkeypatch.setattr(event_discovery, "feed_event", lambda db, viewer, hidden, e=event: e)
+        from src.modules.events import events_controller
+
+        monkeypatch.setattr(events_controller, "event_card", lambda db, e, viewer: {"id": str(e.id)})
+        result = {"items": list(posts), "nextCursor": None}
+        with Flask(__name__).test_request_context("/api/feed/for-you?include=events"):
+            feeds_controller._add_feed_event(None, result, None, set())
+        assert [i.get("type") for i in result["items"]].index("event") == at
 
 
 @pytest.mark.parametrize("query", ["", "?include=events&cursor=abc"])

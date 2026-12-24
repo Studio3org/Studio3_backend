@@ -38,6 +38,10 @@ def _encode_cursor(created_at, item_id) -> str:
 def _decode_cursor(cursor: str):
     try:
         raw = base64.urlsafe_b64decode(cursor.encode()).decode()
+        # A For You cursor from when it was ranked ("r<rank>|<time>|<id>", before 23 Dec
+        # 2026): the rank is dropped, so a feed already scrolled into goes on from there.
+        if raw.startswith("r") and raw.count("|") == 2:
+            raw = raw.split("|", 1)[1]
         ts_str, id_str = raw.split("|", 1)
         return datetime.fromisoformat(ts_str), uuid.UUID(id_str)
     except Exception:
@@ -142,19 +146,30 @@ def _wants_events() -> bool:
 
 
 def _add_feed_event(db, result: dict, viewer_id: Optional[uuid.UUID], hidden: set):
-    """One `{"type": "event", "event": <card>}` on the first page (B27), after the third item:
-    starting in the next two weeks, a followed host's first, then one near the viewer."""
+    """One `{"type": "event", "event": <card>}` on the first page (B27), placed by when it was
+    posted among the newest-first items: starting in the next two weeks, a followed host's
+    first, then one near the viewer."""
     if request.args.get("cursor") or not _wants_events():
         return
     from src.modules.events import event_discovery
     from src.modules.events.events_controller import event_card
 
-    at = event_discovery.feed_slot(len(result["items"]))
-    if at < 0:
+    if not result["items"]:
         return
     event = event_discovery.feed_event(db, viewer_id, hidden=hidden)
-    if event is not None:
+    if event is None:
+        return
+    times = [_parse_time(item.get("createdAt")) for item in result["items"]]
+    at = event_discovery.feed_slot(times, event_discovery.posted_at(event))
+    if at >= 0:
         result["items"].insert(at, {"type": "event", "event": event_card(db, event, viewer_id)})
+
+
+def _parse_time(raw) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _upcoming_shows(db, viewer_id: Optional[uuid.UUID], hidden: set) -> list:
@@ -242,11 +257,11 @@ def explore_feed(shows: bool = True):
 
 
 def for_you_feed():
-    """For You (BACKEND_CHANGES B29): pieces and Scenes ranked for the viewer — people they
-    follow, then their taste (the mediums, styles and themes chosen at onboarding) and people
-    whose work they liked or saved, then the rest — newest first within each rank, with a
-    cursor that carries the rank. A guest, or someone with nothing to go on, gets newest first.
-    `?available=1` keeps only pieces that can be collected now.
+    """For You: every live piece and Scene, newest first, so the newest post (yours or
+    anyone's) is on top (the user's call, 23 Dec 2026). It was ranked before (B29: people
+    you follow, then your taste, then the rest, newest only within each), which put a new
+    post under week-old ones and your own below everyone's. `?available=1` keeps only pieces
+    that can be collected now; the first page of the rest carries the event card.
 
     Open to signed-out guests too (App Store guideline 5.1.1(v): browsing isn't an account
     feature)."""
@@ -254,63 +269,17 @@ def for_you_feed():
     available = feed_extras.wants_available(request.args.get("available"))
     db = SessionLocal()
     try:
-        signals = feed_extras.Signals.for_viewer(db, viewer_id)
-        piece_rank = feed_extras.piece_rank(signals)
-        post_rank = feed_extras.post_rank(signals)
-        piece_query = select(Piece, piece_rank.label("rank")).where(
+        piece_query = select(Piece).where(
             Piece.deleted_at.is_(None), Piece.status.in_(_FEED_PIECE_STATUSES)
         )
         post_query = None
         if available:
             piece_query = feed_extras.available_only(piece_query)
         else:
-            post_query = select(Post, post_rank.label("rank")).where(
-                Post.deleted_at.is_(None), Post.status == "live"
-            )
-        hidden = block_dao.blocked_user_ids(db, viewer_id)
-        if hidden:
-            piece_query = piece_query.where(Piece.user_id.notin_(hidden))
-            if post_query is not None:
-                post_query = post_query.where(Post.user_id.notin_(hidden))
-
-        limit = min(int(request.args.get("limit", DEFAULT_LIMIT)), MAX_LIMIT)
-        raw_cursor = request.args.get("cursor")
-        cursor = feed_extras.decode_cursor(raw_cursor) if raw_cursor else None
-        if cursor:
-            piece_query = piece_query.where(
-                feed_extras.after_cursor(piece_rank, Piece.created_at, Piece.id, cursor)
-            )
-            if post_query is not None:
-                post_query = post_query.where(
-                    feed_extras.after_cursor(post_rank, Post.created_at, Post.id, cursor)
-                )
-
-        piece_rows = db.execute(
-            piece_query.order_by(piece_rank.asc(), Piece.created_at.desc(), Piece.id.desc()).limit(limit + 1)
-        ).all()
-        post_rows = (
-            db.execute(
-                post_query.order_by(post_rank.asc(), Post.created_at.desc(), Post.id.desc()).limit(limit + 1)
-            ).all()
-            if post_query is not None
-            else []
-        )
-        ranks = {row[0].id: row[1] for row in [*piece_rows, *post_rows]}
-        merged = _enrich_items(db, [r[0] for r in piece_rows], [r[0] for r in post_rows], viewer_id)
-        ordered = feed_extras.order_ranked([(ranks[i], ts, i, d) for ts, i, d in merged])
-        page = ordered[:limit]
-        next_cursor = (
-            feed_extras.encode_cursor(page[-1][0], page[-1][1], page[-1][2])
-            if len(ordered) > limit and page
-            else None
-        )
-        result = {
-            "items": [d for _, _, _, d in page],
-            "nextCursor": next_cursor,
-            # Ranked for the viewer now; kept for apps that read it.
-            "stub": False,
-        }
-        _add_feed_event(db, result, viewer_id, hidden)
+            post_query = select(Post).where(Post.deleted_at.is_(None), Post.status == "live")
+        result = _paginated_response(db, piece_query, post_query, viewer_id)
+        # Kept for apps that read it.
+        result["stub"] = False
         return result, 200
     finally:
         db.close()
