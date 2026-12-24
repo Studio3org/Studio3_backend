@@ -25,7 +25,9 @@ from src.modules.wallet.wallet_config import AppleCredentials, public_base_url
 from src.shared.templates.ticket_email import local_time_label
 
 ASSETS = Path(__file__).resolve().parent / "assets"
-IMAGE_FILES = ("icon.png", "icon@2x.png", "icon@3x.png", "logo.png")
+# Drawn by the app repo's tool/brand/make_brand_pngs.py: the logo is the app's "studio 3"
+# wordmark (as on Home's top bar), the icon the app icon.
+IMAGE_FILES = ("icon.png", "icon@2x.png", "icon@3x.png", "logo.png", "logo@2x.png", "logo@3x.png")
 
 SUPPORT_EMAIL = "support@studio-3.co"
 

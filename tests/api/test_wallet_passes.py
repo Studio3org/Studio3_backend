@@ -163,7 +163,8 @@ def test_an_apple_pass_is_signed_and_carries_the_door_code(db, client, auth_head
     assert response.mimetype == "application/vnd.apple.pkpass"
     archive = zipfile.ZipFile(io.BytesIO(response.data))
     names = set(archive.namelist())
-    assert {"pass.json", "manifest.json", "signature", "icon.png", "logo.png"} <= names
+    assert {"pass.json", "manifest.json", "signature", "icon.png", "logo.png",
+            "logo@2x.png", "logo@3x.png"} <= names
     manifest = json.loads(archive.read("manifest.json"))
     for name, digest in manifest.items():
         assert hashlib.sha1(archive.read(name)).hexdigest() == digest, name

@@ -22,6 +22,12 @@ SCOPE = "https://www.googleapis.com/auth/wallet_object.issuer"
 STATE_ACTIVE = "ACTIVE"
 STATE_INACTIVE = "INACTIVE"
 
+# Google fetches pass images by URL and caches them by URL, so a new image gets a new name.
+# Drawn by the app repo's tool/brand/make_brand_pngs.py.
+LOGO = "google_logo.png"
+WIDE_LOGO = "google_wide_logo.png"
+IMAGE_FILES = (LOGO, WIDE_LOGO)
+
 
 def _text(value: str) -> dict:
     return {"defaultValue": {"language": "en-US", "value": value}}
@@ -54,7 +60,10 @@ def event_class(issuer: str, event) -> dict:
         data["heroImage"] = {"sourceUri": {"uri": event.cover_media_url}}
     base = public_base_url()
     if base.startswith("https://"):
-        data["logo"] = {"sourceUri": {"uri": f"{base}/api/wallet/assets/logo.png"}}
+        # The app's "studio 3" wordmark: in the round logo (ink on ivory, like Home's top bar)
+        # and as the card's wide logo (ivory on the pass's #111111).
+        data["logo"] = {"sourceUri": {"uri": f"{base}/api/wallet/assets/{LOGO}"}}
+        data["wideLogo"] = {"sourceUri": {"uri": f"{base}/api/wallet/assets/{WIDE_LOGO}"}}
     return data
 
 

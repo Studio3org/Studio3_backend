@@ -13,7 +13,7 @@ from src.shared.config.database import SessionLocal
 from src.shared.models.ticketing import TicketOrder
 from src.shared.utils.app_error import AppError
 from src.shared.utils.logger import get_logger
-from src.modules.wallet import apple_pass, wallet_service
+from src.modules.wallet import apple_pass, google_pass, wallet_service
 
 logger = get_logger(__name__)
 wallet_bp = Blueprint("wallet", __name__)
@@ -25,8 +25,12 @@ def _apple_error(exc: AppError):
 
 @wallet_bp.get("/assets/<path:name>")
 def asset(name):
-    """The logo Google Wallet shows on a pass (it fetches images by URL)."""
-    if name not in apple_pass.IMAGE_FILES:
+    """The images Google Wallet shows on a pass (it fetches them by URL; Apple's are inside the
+    .pkpass). Passes issued before 24 Dec 2026 name `logo.png`, Apple's ivory-on-clear logo,
+    which on Google's round white logo was barely there: that name answers Google's logo."""
+    if name == "logo.png":
+        name = google_pass.LOGO
+    if name not in google_pass.IMAGE_FILES and name not in apple_pass.IMAGE_FILES:
         abort(404)
     return send_from_directory(apple_pass.ASSETS, name, mimetype="image/png", max_age=86400)
 
