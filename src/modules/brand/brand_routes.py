@@ -10,8 +10,9 @@ from flask import Blueprint, abort, send_from_directory
 brand_bp = Blueprint("brand", __name__)
 
 ASSETS = Path(__file__).resolve().parent / "assets"
-EMAIL_WORDMARK = "email_wordmark.png"
-IMAGE_FILES = (EMAIL_WORDMARK,)
+EMAIL_WORDMARK = "email_wordmark.png"            # ink with an ivory edge: light and dark
+EMAIL_WORDMARK_DARK = "email_wordmark_dark.png"  # ivory: mail apps in dark mode
+IMAGE_FILES = (EMAIL_WORDMARK, EMAIL_WORDMARK_DARK)
 
 
 @brand_bp.get("/assets/<path:name>")
