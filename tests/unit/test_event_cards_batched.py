@@ -34,6 +34,7 @@ def _old_card(db, event, viewer_id):
         "coverMediaUrl": event.cover_media_url,
         "startsAt": event.starts_at.isoformat() if event.starts_at else None,
         "endsAt": event.ends_at.isoformat() if event.ends_at else None,
+        "publishedAt": (event.published_at or event.created_at).isoformat(),
         "timezone": event.timezone,
         **events_controller.event_time.zone_fields(event),
         "venueName": event.venue_name, "city": event.city, "featured": event.featured_at is not None,

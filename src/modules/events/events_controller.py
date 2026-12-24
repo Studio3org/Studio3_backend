@@ -964,6 +964,10 @@ def event_cards(db, events, viewer_id: Optional[uuid.UUID]) -> list[dict]:
             "coverMediaUrl": event.cover_media_url,
             "startsAt": event.starts_at.isoformat() if event.starts_at else None,
             "endsAt": event.ends_at.isoformat() if event.ends_at else None,
+            # When it went up, so the home feed places it among the posts by time.
+            "publishedAt": (event.published_at or event.created_at).isoformat()
+            if (event.published_at or event.created_at)
+            else None,
             "timezone": event.timezone,
             # The zone's abbreviation and the offsets, so the apps show the event's own clock (B50).
             **event_time.zone_fields(event),

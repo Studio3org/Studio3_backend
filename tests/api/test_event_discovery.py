@@ -96,7 +96,8 @@ def test_the_feed_has_one_event_on_its_first_page_for_an_app_that_asks(db, clien
 
     assert old_app == []
     assert [e["event"]["id"] for e in first] == [str(followed.id)]
-    assert body["items"][3]["type"] == "event"
+    # Posted after the pieces, so on top: the feed is newest first, events too.
+    assert body["items"][0]["type"] == "event"
     assert len(following) <= 1
     assert second == []
     assert not gone & {e["event"]["id"] for e in first + following}

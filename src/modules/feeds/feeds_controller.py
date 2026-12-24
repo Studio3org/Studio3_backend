@@ -146,19 +146,30 @@ def _wants_events() -> bool:
 
 
 def _add_feed_event(db, result: dict, viewer_id: Optional[uuid.UUID], hidden: set):
-    """One `{"type": "event", "event": <card>}` on the first page (B27), after the third item:
-    starting in the next two weeks, a followed host's first, then one near the viewer."""
+    """One `{"type": "event", "event": <card>}` on the first page (B27), placed by when it was
+    posted among the newest-first items: starting in the next two weeks, a followed host's
+    first, then one near the viewer."""
     if request.args.get("cursor") or not _wants_events():
         return
     from src.modules.events import event_discovery
     from src.modules.events.events_controller import event_card
 
-    at = event_discovery.feed_slot(len(result["items"]))
-    if at < 0:
+    if not result["items"]:
         return
     event = event_discovery.feed_event(db, viewer_id, hidden=hidden)
-    if event is not None:
+    if event is None:
+        return
+    times = [_parse_time(item.get("createdAt")) for item in result["items"]]
+    at = event_discovery.feed_slot(times, event_discovery.posted_at(event))
+    if at >= 0:
         result["items"].insert(at, {"type": "event", "event": event_card(db, event, viewer_id)})
+
+
+def _parse_time(raw) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _upcoming_shows(db, viewer_id: Optional[uuid.UUID], hidden: set) -> list:
