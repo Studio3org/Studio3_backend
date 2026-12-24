@@ -1,5 +1,6 @@
-"""The home feed (BACKEND_CHANGES B29): every photo of a piece, its series, For You ranked for the
-viewer with a cursor that holds across ranks, and the Available filter.
+"""The home feed (BACKEND_CHANGES B29): every photo of a piece, its series, For You newest first
+for everyone (no longer ranked for the viewer, 23 Dec 2026) with a cursor that holds, and the
+Available filter.
 """
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -70,37 +71,39 @@ def test_available_never_returns_collected_or_ended(db, client):
     assert all(i["type"] == "piece" for i in items)
 
 
-def test_for_you_ranks_follows_then_taste_and_activity_then_the_rest(db, client, auth_headers):
-    viewer = make_user(db, taste_preferences={"mediums": ["Painting"], "styles": [], "themes": []})
+def test_for_you_is_newest_first_whoever_posted_it(db, client, auth_headers):
+    """The newest post is on top, followed or not, and the viewer's own too (it was ranked
+    before: followed, then taste, then the rest, which put new posts under old ones)."""
+    viewer = make_user(db, seller=True, taste_preferences={"mediums": ["Painting"], "styles": [], "themes": []})
     friend, liked, stranger = (make_user(db, seller=True) for _ in range(3))
     db.add(Follow(id=uuid.uuid4(), follower_id=viewer.id, following_id=friend.id, status="accepted"))
     db.commit()
-    newest = _aged(db, make_piece(db, stranger, title="Stranger, newest", medium="Ink"), 0)
+    mine = _aged(db, make_piece(db, viewer, title="Mine, just posted", medium="Ink"), 0)
+    newest = _aged(db, make_piece(db, stranger, title="Stranger, new", medium="Ink"), 1)
     taste = _aged(db, make_piece(db, stranger, title="Painting", medium="painting"), 3)
     liked_piece = _aged(db, make_piece(db, liked, title="By someone liked", medium="Ink"), 5)
     db.add(Like(id=uuid.uuid4(), user_id=viewer.id, target_type="piece", target_id=liked_piece.id))
     db.commit()
     followed = _aged(db, make_piece(db, friend, title="Friend, old", medium="Ink"), 30)
+    expected = [mine.title, newest.title, taste.title, liked_piece.title, followed.title]
 
     signed_in, _ = _items(client, "/api/feed/for-you?limit=50", auth_headers(viewer))
     guest, _ = _items(client, "/api/feed/for-you?limit=50")
 
-    order = [i["title"] for i in signed_in if i["type"] == "piece"]
-    assert order.index(followed.title) < order.index(taste.title)
-    assert order.index(taste.title) < order.index(newest.title)
-    assert order.index(liked_piece.title) < order.index(newest.title)
-    guest_order = [i["title"] for i in guest if i["type"] == "piece"]
-    assert guest_order.index(newest.title) < guest_order.index(followed.title), "a guest gets newest first"
+    order = [i["title"] for i in signed_in if i["type"] == "piece" and i["title"] in expected]
+    assert order == expected
+    guest_order = [i["title"] for i in guest if i["type"] == "piece" and i["title"] in expected]
+    assert guest_order == expected
 
 
-def test_the_cursor_holds_across_ranks(db, client, auth_headers):
+def test_the_cursor_holds_newest_first(db, client, auth_headers):
     viewer = make_user(db)
     friend, stranger = make_user(db, seller=True), make_user(db, seller=True)
     db.add(Follow(id=uuid.uuid4(), follower_id=viewer.id, following_id=friend.id, status="accepted"))
     db.commit()
     for i in range(4):
-        _aged(db, make_piece(db, friend, title=f"Friend {i}"), 10 + i)
-        _aged(db, make_piece(db, stranger, title=f"Stranger {i}"), i)
+        _aged(db, make_piece(db, friend, title=f"Friend {i}"), 2 * i + 1)
+        _aged(db, make_piece(db, stranger, title=f"Stranger {i}"), 2 * i)
     headers = auth_headers(viewer)
 
     seen, cursor = [], None
@@ -111,4 +114,4 @@ def test_the_cursor_holds_across_ranks(db, client, auth_headers):
         if not cursor:
             break
 
-    assert seen == [f"Friend {i}" for i in range(4)] + [f"Stranger {i}" for i in range(4)]
+    assert seen == [t for i in range(4) for t in (f"Stranger {i}", f"Friend {i}")]
