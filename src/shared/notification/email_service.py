@@ -1,5 +1,6 @@
 """Send email via AWS SES (from env)."""
 import os
+import re
 
 from src.shared.utils.logger import get_logger
 
@@ -50,9 +51,44 @@ def send_email(to: str, subject: str, html: str) -> bool:
     return send_account_email(to, subject, html)
 
 
+# The production API, for the logo when BACKEND_URL isn't an https address (local runs): an
+# email is read on a phone, which can't reach localhost.
+_PUBLIC_API = "https://api.studio-3.co"
+# The email wordmark is 307 x 66, drawn at 3x: shown 22 px tall, like the ink of Home's
+# 27 px wordmark.
+_LOGO_WIDTH, _LOGO_HEIGHT = 102, 22
+_BODY_TAG = re.compile(r"<body\b[^>]*>", re.IGNORECASE)
+
+
+def email_wordmark_url() -> str:
+    base = (os.getenv("BACKEND_URL") or "").strip().rstrip("/")
+    if not base.startswith("https://"):
+        base = _PUBLIC_API
+    return f"{base}/api/brand/assets/email_wordmark.png"
+
+
+def with_brand_header(html: str) -> str:
+    """Puts the app's "studio 3" wordmark (an image of it, as on Home's top bar) at the top of
+    an email, so no email spells the name in the client's font. Once only."""
+    if "email_wordmark.png" in html:
+        return html
+    header = (
+        f'<img src="{email_wordmark_url()}" width="{_LOGO_WIDTH}" height="{_LOGO_HEIGHT}" '
+        'alt="studio 3" style="display:block;border:0;outline:none;margin:0 0 24px;'
+        f'width:{_LOGO_WIDTH}px;height:{_LOGO_HEIGHT}px;">'
+    )
+    match = _BODY_TAG.search(html)
+    if match is None:
+        return header + html
+    return html[: match.end()] + header + html[match.end():]
+
+
 def send_account_email(to: str, subject: str, html: str) -> bool:
     """Email about the account itself (codes, password reset, deactivation and deletion):
-    sent even while the account is hidden, so nobody is locked out of coming back."""
+    sent even while the account is hidden, so nobody is locked out of coming back.
+
+    Every email goes out through here, and each gets the wordmark header."""
+    html = with_brand_header(html)
     if not SES_FROM_EMAIL:
         logger.warning("SES_FROM_EMAIL not configured; skipping email to %s", to)
         return False
