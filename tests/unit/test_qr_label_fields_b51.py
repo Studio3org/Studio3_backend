@@ -21,7 +21,8 @@ def test_an_entry_has_the_label_facts_and_the_link():
     artist = SimpleNamespace(name="Amara Osei", username="amara")
     out = events_controller.qr_code_entry(entry, _piece(), artist, "https://api.studio-3.co")
     assert out["yearCreated"] == 2025
-    assert (out["medium"], out["mediums"]) == ("Oil", ["Oil", "Linen canvas"])
+    # An old piece's "Oil" shows as the list's Painting; one medium now.
+    assert (out["medium"], out["mediums"]) == ("Painting", ["Painting"])
     assert out["dimensions"] == {"width": 24, "height": 36, "unit": "in"}
     assert (out["artistName"], out["title"]) == ("Amara Osei", "Bodies in Color")
     assert out["url"] == f"https://api.studio-3.co/share/piece/{piece_id}"
@@ -58,7 +59,8 @@ def test_a_lineup_entry_carries_the_label_facts_for_a_saved_events_codes():
     artist = SimpleNamespace(name="Amara Osei", username="amara")
     out = events_controller.lineup_entry_to_dict(_Db(piece, artist), _entry())
     assert out["yearCreated"] == 2025
-    assert (out["medium"], out["mediums"]) == ("Oil", ["Oil", "Linen canvas"])
+    # An old piece's "Oil" shows as the list's Painting; one medium now.
+    assert (out["medium"], out["mediums"]) == ("Painting", ["Painting"])
     assert out["dimensions"] == {"width": 24, "height": 36, "unit": "in"}
     assert (out["title"], out["artistName"]) == ("Bodies in Color", "Amara Osei")
 

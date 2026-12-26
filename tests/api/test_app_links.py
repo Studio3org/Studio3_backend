@@ -155,12 +155,13 @@ def test_each_code_carries_the_label_facts_but_the_label_needs_no_price(db, clie
     entry = client.get(f"/api/events/{event.id}/qr-codes", headers=auth_headers(host)).get_json()["data"]["pieces"][0]
 
     assert entry["yearCreated"] == 2025
-    assert (entry["medium"], entry["mediums"]) == ("Oil", ["Oil", "Linen canvas"])
+    # Stored before the lists as "Oil": shown as the list's Painting, one medium.
+    assert (entry["medium"], entry["mediums"]) == ("Painting", ["Painting"])
     assert entry["dimensions"] == {"width": 24, "height": 36, "unit": "in"}
 
     # The event's own lineup carries them too, for the host page's labels of a saved event.
     item = client.get(f"/api/events/{event.id}", headers=auth_headers(host)).get_json()["data"]["lineup"][0]
-    assert (item["yearCreated"], item["medium"], item["mediums"]) == (2025, "Oil", ["Oil", "Linen canvas"])
+    assert (item["yearCreated"], item["medium"], item["mediums"]) == (2025, "Painting", ["Painting"])
     assert item["dimensions"] == {"width": 24, "height": 36, "unit": "in"}
 
 

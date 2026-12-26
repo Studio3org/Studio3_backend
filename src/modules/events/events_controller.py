@@ -6,6 +6,7 @@ from typing import Optional
 from flask import g, request
 from sqlalchemy import func, select
 
+from src.modules.catalog import piece_terms
 from src.shared.config.database import SessionLocal
 from src.shared.models.event import (
     EVENT_CANCELLED,
@@ -878,8 +879,8 @@ def qr_code_entry(entry, piece: Piece, artist: Optional[User], base: str) -> dic
         "artistUsername": artist.username if artist else None,
         # The label's YEAR, MEDIUM and SIZE (B51), as the piece's own JSON has them.
         "yearCreated": piece.year_created,
-        "medium": piece.medium,
-        "mediums": list(piece.mediums or []),
+        "medium": piece_terms.display_medium(piece.medium),
+        "mediums": [m] if (m := piece_terms.display_medium(piece.medium)) else [],
         "dimensions": piece.dimensions,
         # What the QR encodes. The /share/ route renders a preview for anyone who opens it in
         # a browser and hands the app the deep link when it is installed.
@@ -1143,8 +1144,8 @@ def lineup_entry_to_dict(db, entry: EventPiece, viewer_id: Optional[uuid.UUID] =
         # The piece's own facts (B51), so the host's printed QR label can say YEAR, MEDIUM
         # and SIZE for a saved event without fetching each piece.
         "yearCreated": piece.year_created if piece else None,
-        "medium": piece.medium if piece else None,
-        "mediums": list(piece.mediums or []) if piece else [],
+        "medium": piece_terms.display_medium(piece.medium) if piece else None,
+        "mediums": [m] if piece and (m := piece_terms.display_medium(piece.medium)) else [],
         "dimensions": piece.dimensions if piece else None,
     }
     if full or entry.approval_status != "approved":

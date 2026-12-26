@@ -245,12 +245,23 @@ COMMUNITY_CATEGORIES = frozenset(
 )
 
 
+def _medium_keys(mediums) -> set:
+    """Mediums compared in lower case, each as the lists name it (an old piece's "oil" and a
+    new one's "Painting" are the same medium); anything unlisted as it is."""
+    from src.modules.catalog import piece_terms
+
+    return {
+        (piece_terms.display_medium(m) or "").lower()
+        for m in mediums if isinstance(m, str) and m.strip()
+    }
+
+
 class HomeSignals:
     """What Home knows about the viewer."""
 
     def __init__(self, followed=(), mediums=(), roles=(), lat=None, lng=None):
         self.followed = set(followed)
-        self.mediums = {m.strip().lower() for m in mediums if isinstance(m, str) and m.strip()}
+        self.mediums = _medium_keys(mediums)
         self.roles = {r for r in roles if r in ("collector", "artist")}
         self.lat, self.lng = lat, lng
 
@@ -268,7 +279,7 @@ class EventFacts:
 
     def __init__(self, people=(), mediums=(), selling=False):
         self.people = set(people)
-        self.mediums = {m.strip().lower() for m in mediums if isinstance(m, str) and m.strip()}
+        self.mediums = _medium_keys(mediums)
         self.selling = selling
 
 
