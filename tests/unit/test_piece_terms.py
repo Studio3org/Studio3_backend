@@ -170,3 +170,16 @@ def test_an_edit_keeps_a_medium_or_style_the_list_has_since_dropped():
     assert piece_terms.checked_styles(["Moody", "abstract"], current=["Moody"]) == ["Moody", "Abstract"]
     with pytest.raises(piece_terms.TermError):
         piece_terms.checked_styles(["Moody"], current=None)
+
+
+def test_patch_checks_terms_against_the_piece_it_edits():
+    from types import SimpleNamespace
+
+    from src.modules.pieces import pieces_controller
+
+    old = SimpleNamespace(medium="Oil on canvas", style_tags=["Moody"])
+    out = pieces_controller._apply_details(
+        {"medium": "Oil on canvas", "mediums": ["Oil on canvas"], "styleTags": ["Moody", "Abstract"]}, old)
+    assert (out["medium"], out["mediums"], out["styleTags"]) == ("Oil on canvas", ["Oil on canvas"], ["Moody", "Abstract"])
+    with pytest.raises(Exception):
+        pieces_controller._apply_details({"medium": "Oil on canvas"})

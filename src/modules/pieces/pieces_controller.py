@@ -30,6 +30,7 @@ from src.modules.social import social_dao
 from src.modules.series import series_dao
 from src.modules.bids import auction_dao, bid_dao
 from src.modules.pieces import auction_sync, listing_rules, piece_state
+from src.modules.catalog import piece_terms, term_requests
 from src.modules.notifications import watchers
 
 
@@ -210,26 +211,33 @@ _TEXT_FIELDS = (
 )
 
 
-def _apply_details(body: dict) -> dict:
-    """Normalises the Additional details and the medium list from the posting flow.
+def _apply_details(body: dict, piece: Optional[Piece] = None) -> dict:
+    """Normalises the Additional details, and the medium, styles and materials against their
+    lists (catalog/piece_terms.py).
 
-    `mediums` is the ordered list from the Medium sheet; `medium` is always its first entry
-    when the list is given, so a client sending only the list still sets the filterable
-    medium. Returns the keys to merge into the body.
+    One medium, from the list: `medium`, or the first of `mediums` (the old multi-pick, which
+    `mediums` still mirrors as a one-item list). Up to 3 listed styles. Materials as many as
+    the artist likes, brands dropped, listed ones in the list's spelling. An old app's ids
+    ("oil", "expressionist") count as their new terms. On an edit ([piece]), the medium and
+    styles the piece already has are accepted unchanged even when the list has since dropped
+    them. Returns the keys to merge into the body.
     """
     ensure_clean_fields(body, _TEXT_FIELDS)
     out = {}
-    if "mediums" in body:
-        mediums = body.get("mediums")
-        if mediums is not None:
-            if not isinstance(mediums, list) or not all(
-                isinstance(m, str) and m.strip() for m in mediums
-            ):
-                raise AppError("mediums must be a list of names.", 400)
-            mediums = [m.strip()[:100] for m in mediums]
-        out["mediums"] = mediums or None
-        if mediums:
-            out["medium"] = mediums[0]
+    try:
+        if "medium" in body or "mediums" in body:
+            medium = piece_terms.checked_medium(
+                body.get("medium"), body.get("mediums") if "mediums" in body else None,
+                current=piece.medium if piece is not None else None)
+            out["medium"] = medium
+            out["mediums"] = [medium] if medium else None
+        if "styleTags" in body:
+            out["styleTags"] = piece_terms.checked_styles(
+                body.get("styleTags"), current=piece.style_tags if piece is not None else None)
+        if "materials" in body:
+            out["materials"] = piece_terms.checked_materials(body.get("materials"))
+    except piece_terms.TermError as e:
+        raise AppError(str(e), 400)
     if "edition" in body:
         edition = body.get("edition")
         if edition is not None and not isinstance(edition, str):
@@ -244,6 +252,17 @@ def _apply_details(body: dict) -> dict:
             raise AppError("signed must be true, false or null.", 400)
         out["signed"] = signed
     return out
+
+
+def _report_own_materials(names, user, piece) -> None:
+    """Materials the artist added themselves go to the team for review (the lists doc); a
+    failure there never fails the save."""
+    if not names:
+        return
+    try:
+        term_requests.report_own_materials(names, username=user.username, piece_id=piece.id)
+    except Exception:
+        pass
 
 
 def create():
@@ -322,6 +341,7 @@ def create():
         # Posted straight to the profile: followers hear about it (B12). A draft waits.
         if piece.status == piece_state.LIVE:
             watchers.artist_posted(db, user.id, "piece", piece.id)
+        _report_own_materials(piece_terms.own_materials(piece.materials), user, piece)
         return result, 201
     finally:
         db.close()
@@ -432,7 +452,7 @@ def get_detail(piece_id: str, viewer_id: Optional[uuid.UUID] = None):
 
 def patch(piece_id: str):
     body = request.get_json() or {}
-    body = {**body, **_apply_details(body)}
+    ensure_clean_fields(body, _TEXT_FIELDS)
     db = SessionLocal()
     try:
         user = get_user_by_id(db, uuid.UUID(g.user["id"]))
@@ -443,6 +463,7 @@ def patch(piece_id: str):
         ).scalar_one_or_none()
         if not piece or piece.deleted_at is not None or piece.user_id != user.id:
             raise AppError("Piece not found.", 404)
+        body = {**body, **_apply_details(body, piece)}
         # Compared after the commit: savers hear about a new listing or price, followers about
         # a draft going up (B12).
         before = watchers.listing_state(piece)
@@ -481,6 +502,7 @@ def patch(piece_id: str):
                 setattr(piece, attr, body[key])
         for attr, value in _shipping_meta(body).items():
             setattr(piece, attr, value)
+        own_before = {m.lower() for m in piece_terms.own_materials(piece_terms.display_materials(piece.materials))}
         if "materials" in body:
             piece.materials = body["materials"]
         if "styleTags" in body:
@@ -538,6 +560,9 @@ def patch(piece_id: str):
             watchers.auction_opened(db, piece, opened)
         if before.status == piece_state.DRAFT and piece.status == piece_state.LIVE:
             watchers.artist_posted(db, user.id, "piece", piece.id)
+        if "materials" in body:
+            added = [m for m in piece_terms.own_materials(piece.materials) if m.lower() not in own_before]
+            _report_own_materials(added, user, piece)
         return result, 200
     finally:
         db.close()
