@@ -401,7 +401,7 @@ def _media(client, headers):
 
 def _sale_body(client, headers, **extra):
     return {"mediaUrl": _media(client, headers), "title": "Tide", "isForSale": True, "listingType": "fixed",
-            "priceCents": 900_00, "medium": "Oil on canvas", "dimensions": {"width": 40, "height": 60, "unit": "cm"},
+            "priceCents": 900_00, "medium": "Painting", "dimensions": {"width": 40, "height": 60, "unit": "cm"},
             **extra}
 
 

@@ -6,7 +6,7 @@ from typing import Optional
 
 from flask import request, g
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, select, tuple_
 
 from src.shared.config.database import SessionLocal
 from src.shared.models.social import Follow
@@ -242,8 +242,14 @@ def explore_feed(shows: bool = True):
             piece_query = None
             post_query = post_query.where(Post.media_type.in_(("video", "reel", "reels")))
         elif medium:
+            from src.modules.catalog import piece_terms
+
             post_query = None
-            piece_query = piece_query.where(Piece.medium == medium)
+            # Pieces saved before the lists (23 Dec 2026) carry the old app's ids ("oil"):
+            # they show as Painting, so they are found as Painting.
+            piece_query = piece_query.where(
+                func.lower(Piece.medium).in_(piece_terms.stored_medium_keys(medium) or {medium})
+            )
 
         result = _paginated_response(db, piece_query, post_query, viewer_id)
         # Explore's Upcoming shows ride on the first page of the whole grid (B27).

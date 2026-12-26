@@ -7,6 +7,7 @@ from sqlalchemy import select, func, delete
 from sqlalchemy.orm import Session
 
 from src.shared.models.piece import Piece
+from src.modules.catalog import piece_terms
 from src.shared.models.piece_media import PieceMedia
 
 
@@ -177,9 +178,11 @@ def piece_to_dict(piece: Piece, media: Optional[list[PieceMedia]] = None) -> dic
         # above, kept for clients that only read a single cover image.
         "images": images,
         "caption": piece.caption,
-        "medium": piece.medium,
-        "materials": piece.materials or [],
-        "styleTags": piece.style_tags or [],
+        # As the lists name them (catalog/piece_terms.py): an old app's "oil" shows as
+        # Painting, "Oil paint · Winsor & Newton" as Oil paint.
+        "medium": piece_terms.display_medium(piece.medium),
+        "materials": piece_terms.display_materials(piece.materials),
+        "styleTags": piece_terms.display_styles(piece.style_tags),
         "aiDisclosed": piece.ai_disclosed,
         "altText": piece.alt_text,
         "isForSale": piece.is_for_sale,
@@ -209,7 +212,8 @@ def piece_to_dict(piece: Piece, media: Optional[list[PieceMedia]] = None) -> dic
         "handlingNotes": piece.handling_notes,
         "edition": piece.edition,
         "signed": piece.signed,
-        "mediums": piece.mediums or ([piece.medium] if piece.medium else []),
+        # One medium now; the list stays for apps that read it.
+        "mediums": [m] if (m := piece_terms.display_medium(piece.medium)) else [],
         "status": piece.status,
         # A draft's posting step and failed publish (BACKEND_CHANGES B33).
         "draftStep": getattr(piece, "draft_step", None),
