@@ -172,6 +172,8 @@ ENV_VARS: tuple[EnvVar, ...] = (
 
     # --- notifications ------------------------------------------------------------------
     EnvVar("SES_FROM_EMAIL", "Verified SES sender. Unset = OTP and reset emails are skipped."),
+    EnvVar("TEAM_EMAIL", "Where the team hears about missing list terms and artists' own "
+           "materials (catalog).", default="support@studio-3.co"),
     EnvVar("FIREBASE_SERVICE_ACCOUNT_PATH", "Path to the FCM service account JSON."),
     EnvVar("FIREBASE_SERVICE_ACCOUNT_JSON", "Inline FCM service account JSON.", secret=True),
 
