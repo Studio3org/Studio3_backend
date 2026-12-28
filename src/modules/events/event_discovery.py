@@ -166,6 +166,41 @@ def feed_event(
     return rank_feed_events(candidates, followed=followed, viewer_lat=lat, viewer_lng=lng)[0]
 
 
+# Every upcoming event the home feed shows (28 Dec 2026: all of them, not one), up to this many.
+FEED_EVENTS_LIMIT = 100
+
+
+def feed_events(
+    db: Session, viewer_id: Optional[uuid.UUID], *, hidden: Optional[set] = None
+) -> list[Event]:
+    """Every upcoming public event for the viewer's home feed, best fit first: a host they
+    follow, then one near them, then the rest, soonest first within each. Hosts they blocked
+    (or who blocked them) are left out."""
+    now = _now()
+    stmt = _upcoming(now)
+    if hidden:
+        stmt = stmt.where(Event.host_id.notin_(hidden))
+    events = list(
+        db.execute(stmt.order_by(Event.starts_at.asc()).limit(FEED_EVENTS_LIMIT)).scalars()
+    )
+    if not events:
+        return []
+    followed: set = set()
+    lat = lng = None
+    if viewer_id is not None:
+        followed = set(
+            db.execute(
+                select(Follow.following_id).where(
+                    Follow.follower_id == viewer_id, Follow.status == "accepted"
+                )
+            ).scalars()
+        )
+        viewer = db.get(User, viewer_id)
+        if viewer is not None:
+            lat, lng = viewer.latitude, viewer.longitude
+    return rank_feed_events(events, followed=followed, viewer_lat=lat, viewer_lng=lng)
+
+
 # --- Explore ------------------------------------------------------------------------------------
 
 def upcoming_shows(
