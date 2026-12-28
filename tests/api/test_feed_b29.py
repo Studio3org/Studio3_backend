@@ -1,6 +1,6 @@
-"""The home feed (BACKEND_CHANGES B29): every photo of a piece, its series, For You newest first
-for everyone (no longer ranked for the viewer, 23 Dec 2026) with a cursor that holds, and the
-Available filter.
+"""The home feed (BACKEND_CHANGES B29): every photo of a piece, its series, For You ranked for
+the viewer Instagram-style (28 Dec 2026; newest first from 23 Dec) with a cursor that keeps
+one order, and the Available filter.
 """
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -71,9 +71,10 @@ def test_available_never_returns_collected_or_ended(db, client):
     assert all(i["type"] == "piece" for i in items)
 
 
-def test_for_you_is_newest_first_whoever_posted_it(db, client, auth_headers):
-    """The newest post is on top, followed or not, and the viewer's own too (it was ranked
-    before: followed, then taste, then the rest, which put new posts under old ones)."""
+def test_for_you_ranks_for_the_viewer_with_their_new_post_first(db, client, auth_headers):
+    """Your own post from the last hour leads; after that the feed is ranked (fresh, loved,
+    close, to your taste), so a day-old post beats a month-old one even from someone you
+    follow. Guests get every post too, ranked without the personal signals."""
     viewer = make_user(db, seller=True, taste_preferences={"mediums": ["Painting"], "styles": [], "themes": []})
     friend, liked, stranger = (make_user(db, seller=True) for _ in range(3))
     db.add(Follow(id=uuid.uuid4(), follower_id=viewer.id, following_id=friend.id, status="accepted"))
@@ -85,18 +86,22 @@ def test_for_you_is_newest_first_whoever_posted_it(db, client, auth_headers):
     db.add(Like(id=uuid.uuid4(), user_id=viewer.id, target_type="piece", target_id=liked_piece.id))
     db.commit()
     followed = _aged(db, make_piece(db, friend, title="Friend, old", medium="Ink"), 30)
-    expected = [mine.title, newest.title, taste.title, liked_piece.title, followed.title]
+    expected = {mine.title, newest.title, taste.title, liked_piece.title, followed.title}
 
     signed_in, _ = _items(client, "/api/feed/for-you?limit=50", auth_headers(viewer))
     guest, _ = _items(client, "/api/feed/for-you?limit=50")
 
     order = [i["title"] for i in signed_in if i["type"] == "piece" and i["title"] in expected]
-    assert order == expected
+    assert set(order) == expected and len(order) == len(expected)
+    assert order[0] == mine.title
+    assert order.index(newest.title) < order.index(followed.title)
     guest_order = [i["title"] for i in guest if i["type"] == "piece" and i["title"] in expected]
-    assert guest_order == expected
+    assert set(guest_order) == expected
 
 
-def test_the_cursor_holds_newest_first(db, client, auth_headers):
+def test_the_cursor_keeps_one_order(db, client, auth_headers):
+    """Paging through a ranked feed shows every post once: the seed in the cursor keeps the
+    order the first page started."""
     viewer = make_user(db)
     friend, stranger = make_user(db, seller=True), make_user(db, seller=True)
     db.add(Follow(id=uuid.uuid4(), follower_id=viewer.id, following_id=friend.id, status="accepted"))
@@ -114,4 +119,6 @@ def test_the_cursor_holds_newest_first(db, client, auth_headers):
         if not cursor:
             break
 
-    assert seen == [t for i in range(4) for t in (f"Stranger {i}", f"Friend {i}")]
+    expected = {t for i in range(4) for t in (f"Stranger {i}", f"Friend {i}")}
+    mine = [t for t in seen if t in expected]
+    assert len(mine) == len(set(mine)) == len(expected)

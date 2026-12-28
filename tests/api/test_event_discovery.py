@@ -70,7 +70,9 @@ def test_nothing_coming_up_is_no_card_and_blocked_or_private_is_hidden(db, clien
     ).status_code == 404
 
 
-def test_the_feed_has_one_event_on_its_first_page_for_an_app_that_asks(db, client, auth_headers):
+def test_the_feed_carries_every_upcoming_event_after_every_fifth_post(db, client, auth_headers):
+    """Every upcoming event (28 Dec 2026, not just one), a followed host's first, then the
+    soonest; after every fifth post and the rest after the last; never first."""
     artist = make_user(db, seller=True)
     friend = make_user(db, seller=True)
     stranger = make_user(db, seller=True)
@@ -80,9 +82,9 @@ def test_the_feed_has_one_event_on_its_first_page_for_an_app_that_asks(db, clien
     db.add(Follow(id=uuid.uuid4(), follower_id=viewer.id, following_id=friend.id, status="accepted"))
     db.commit()
     gone = _gone(db, friend)
-    make_event(db, stranger, title="Sooner", status="published", starts_in=timedelta(days=1))
+    sooner = make_event(db, stranger, title="Sooner", status="published", starts_in=timedelta(days=1))
     followed = make_event(db, friend, title="Friend's", status="published", starts_in=timedelta(days=6))
-    make_event(db, friend, title="Too far out", status="published", starts_in=timedelta(days=20))
+    later = make_event(db, friend, title="Further out", status="published", starts_in=timedelta(days=20))
     headers = auth_headers(viewer)
 
     def events(url):
@@ -91,16 +93,21 @@ def test_the_feed_has_one_event_on_its_first_page_for_an_app_that_asks(db, clien
 
     old_app, _ = events("/api/feed/for-you?limit=3")
     first, body = events("/api/feed/for-you?limit=3&include=events")
-    following, _ = events("/api/feed/following?include=events")
-    second, _ = events(f"/api/feed/for-you?limit=3&include=events&cursor={body['nextCursor']}")
+    following, following_body = events("/api/feed/following?include=events")
+    second, second_body = events(f"/api/feed/for-you?limit=3&include=events&cursor={body['nextCursor']}")
 
     assert old_app == []
-    assert [e["event"]["id"] for e in first] == [str(followed.id)]
-    # Posted after the pieces, so on top: the feed is newest first, events too.
-    assert body["items"][0]["type"] == "event"
+    # Three posts on the first page: the first event comes after the fifth.
+    assert first == [] and body["items"][0]["type"] == "piece"
+    ids = [e["event"]["id"] for e in second]
+    # The followed host's two (soonest first), then the stranger's.
+    mine = [i for i in ids if i in {str(sooner.id), str(followed.id), str(later.id)}]
+    assert mine == [str(followed.id), str(later.id), str(sooner.id)]
+    assert second_body["items"][0]["type"] == "piece"
     assert len(following) <= 1
-    assert second == []
-    assert not gone & {e["event"]["id"] for e in first + following}
+    if following:
+        assert following_body["items"][0]["type"] != "event"
+    assert not gone & set(ids + [e["event"]["id"] for e in following])
 
 
 def test_explore_carries_upcoming_shows_with_their_pieces(db, client):
