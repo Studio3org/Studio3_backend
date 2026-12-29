@@ -182,10 +182,12 @@ def test_one_event_after_the_third_item_of_the_first_page(monkeypatch):
     assert items[3]["event"] == {"id": str(event.id)}
 
 
-def test_a_new_event_goes_on_top_and_an_older_one_among_the_posts_by_time(monkeypatch):
+def test_a_new_event_goes_second_and_an_older_one_among_the_posts_by_time(monkeypatch):
+    """By when it was posted, but never first: the feed opens on a piece or a Scene (28 Dec
+    2026)."""
     now = datetime.now(timezone.utc)
     posts = [{"id": i, "createdAt": (now - timedelta(hours=2 * i + 1)).isoformat()} for i in range(5)]
-    for posted, at in ((now, 0), (now - timedelta(hours=4), 2)):
+    for posted, at in ((now, 1), (now - timedelta(hours=4), 2)):
         event = SimpleNamespace(**{**vars(_event(3)), "published_at": posted, "created_at": posted})
         monkeypatch.setattr(event_discovery, "feed_event", lambda db, viewer, hidden, e=event: e)
         from src.modules.events import events_controller
