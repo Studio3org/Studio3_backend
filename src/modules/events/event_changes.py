@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from src.shared.config.stripe_client import get_stripe, stripe_configured
 from src.shared.models.event import (
+    EVENT_CANCELLED,
     EVENT_PUBLISHED,
     PIECE_BID,
     RSVP_GOING,
@@ -39,6 +40,7 @@ from src.shared.models.ticketing import (
     ORDER_PAID,
     ORDER_PARTLY_REFUNDED,
     ORDER_PENDING,
+    TICKET_VOID,
     HostFeeDebt,
     Ticket,
     TicketOrder,
@@ -118,6 +120,56 @@ def cancel_preview(db: Session, event: Event) -> dict:
         "waitlistCount": int(waiting),
         "guestsToNotify": len(_ticket_holders(db, event.id)),
     }
+
+
+def viewer_cancellation(db: Session, event: Event, viewer_id: Optional[uuid.UUID]) -> Optional[dict]:
+    """What a ticket holder sees on a cancelled event (`EvCancelled`): how much comes back to
+    them. None for anyone who held nothing. Read only; `cancel_tickets` and the background
+    refunds do the work.
+
+    Right after the cancel the paid orders are still `paid` (their refund job hasn't run), so
+    what is left on them is the refund to come; once a job has run, its host refund row says
+    what went back. A refund the buyer took earlier is theirs, not the cancellation's."""
+    if viewer_id is None or event.status != EVENT_CANCELLED:
+        return None
+    from src.shared.models.refund import ROLE_HOST, Refund
+    from src.shared.models.ticketing import ORDER_REFUNDED
+
+    orders = list(db.execute(
+        select(TicketOrder).where(
+            TicketOrder.event_id == event.id,
+            TicketOrder.buyer_id == viewer_id,
+            TicketOrder.status.in_((ORDER_PAID, ORDER_PARTLY_REFUNDED, ORDER_REFUNDED, ORDER_CANCELLED)),
+        )
+    ).scalars())
+    if not orders:
+        return None
+    ids = [o.id for o in orders]
+    # The cancellation's own refunds (the background job, role host), once they have run.
+    done = {
+        order_id: int(amount or 0)
+        for order_id, amount in db.execute(
+            select(Refund.ticket_order_id, func.sum(Refund.amount_cents))
+            .where(Refund.ticket_order_id.in_(ids), Refund.initiated_by_role == ROLE_HOST)
+            .group_by(Refund.ticket_order_id)
+        ).all()
+    }
+    # Only orders the cancellation touched count: a ticket it stopped (void, until its refund
+    # turns it `refunded`) or a host refund. One the buyer refunded in full earlier, or that
+    # was called off before payment, never admitted anyone to this cancellation.
+    voided = set(db.execute(
+        select(Ticket.order_id).where(Ticket.order_id.in_(ids), Ticket.status == TICKET_VOID)
+    ).scalars())
+    orders = [o for o in orders if o.id in voided or o.id in done]
+    if not orders:
+        return None
+    refund = 0
+    for order in orders:
+        if order.id in done:
+            refund += done[order.id]
+        elif order.status in (ORDER_PAID, ORDER_PARTLY_REFUNDED) and order.total_cents:
+            refund += max(0, order.total_cents - order.refunded_cents)
+    return {"refundCents": refund, "free": all(not o.total_cents for o in orders)}
 
 
 def _ticket_holders(db: Session, event_id: uuid.UUID) -> set:
