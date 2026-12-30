@@ -1054,6 +1054,13 @@ def event_to_dict(db, event: Event, viewer_id: Optional[uuid.UUID]) -> dict:
         base["waitlist"] = waitlist
     if viewer_id is not None:
         base.update(_host_follow(db, event, viewer_id))
+        # `EvCancelled`: a ticket holder's refund on a cancelled event; left out otherwise.
+        if event.status == EVENT_CANCELLED:
+            from src.modules.events import event_changes
+
+            cancellation = event_changes.viewer_cancellation(db, event, viewer_id)
+            if cancellation is not None:
+                base["viewerCancellation"] = cancellation
     return base
 
 

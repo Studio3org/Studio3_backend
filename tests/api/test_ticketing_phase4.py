@@ -421,6 +421,31 @@ def test_cancelling_refunds_everyone_voids_tickets_clears_the_line_and_bills_the
     assert "Venue flooded." in note.payload["message"]
     assert len(_notes(db, waiting, "event_cancelled")) == 1
     assert_ledger_balanced(db)
+    # `EvCancelled`: the buyer's page says what comes back; no one else gets the field.
+    assert _detail(client, event, auth_headers(buyer))["viewerCancellation"] == {
+        "refundCents": order.total_cents, "free": False}
+    assert "viewerCancellation" not in _detail(client, event, auth_headers(waiting))
+    assert "viewerCancellation" not in _detail(client, event, auth_headers(host))
+    assert "viewerCancellation" not in _detail(client, event)
+
+
+def test_a_cancelled_free_event_tells_the_guest_their_spot_is_off(db, client, auth_headers):
+    host, guest = make_user(db, seller=True), make_user(db)
+    event = _event(db, host)
+    _add_type(client, auth_headers(host), event, priceCents=0, quantity=5)
+    client.post(f"/api/events/{event.id}/rsvp", json={"going": True}, headers=auth_headers(guest))
+    assert "viewerCancellation" not in _detail(client, event, auth_headers(guest))
+
+    cancelled = client.post(f"/api/events/{event.id}/cancel", json={}, headers=auth_headers(host))
+    assert cancelled.status_code == 200, cancelled.get_json()
+    assert _detail(client, event, auth_headers(guest))["viewerCancellation"] == {
+        "refundCents": 0, "free": True}
+    # Your events keeps it (the app moves it to Past with a Cancelled label); a stranger's list
+    # never had it.
+    going = client.get("/api/events?scope=going", headers=auth_headers(guest)).get_json()["data"]["events"]
+    assert [(e["id"], e["status"]) for e in going] == [(str(event.id), "cancelled")]
+    other = client.get("/api/events?scope=going", headers=auth_headers(make_user(db))).get_json()["data"]
+    assert other["events"] == []
 
 
 def test_a_payment_landing_after_the_event_was_cancelled_is_refunded(db, client, auth_headers, stripe_enabled):

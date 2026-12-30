@@ -14,6 +14,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from src.shared.models.event import (
+    EVENT_CANCELLED,
     EVENT_CATEGORIES,
     EVENT_PUBLISHED,
     INVITE_ACCEPTED,
@@ -521,10 +522,25 @@ def list_going(db: Session, viewer_id: uuid.UUID, *, limit: int = DEFAULT_LIMIT)
     going = select(EventRsvp.event_id).where(
         EventRsvp.user_id == viewer_id, EventRsvp.status == RSVP_GOING
     )
+    # `EvCancelled`: an event called off while they held tickets stays, so it can move to Past
+    # with a Cancelled label — a ticket the cancellation stopped (void), or one its refund
+    # turned `refunded` (the host refund row; a refund they took themselves doesn't count).
+    from src.shared.models.refund import ROLE_HOST, Refund
+    from src.shared.models.ticketing import Ticket, TicketOrder
+
+    voided = select(Ticket.event_id).where(Ticket.holder_id == viewer_id, Ticket.status == "void")
+    refunded = (
+        select(TicketOrder.event_id)
+        .join(Refund, Refund.ticket_order_id == TicketOrder.id)
+        .where(TicketOrder.buyer_id == viewer_id, Refund.initiated_by_role == ROLE_HOST)
+    )
     return list(
         db.execute(
             select(Event)
-            .where(Event.status == EVENT_PUBLISHED, Event.id.in_(going))
+            .where(or_(
+                (Event.status == EVENT_PUBLISHED) & Event.id.in_(going),
+                (Event.status == EVENT_CANCELLED) & (Event.id.in_(voided) | Event.id.in_(refunded)),
+            ))
             .order_by(Event.starts_at.desc())
             .limit(_clamp(limit))
         ).scalars()
