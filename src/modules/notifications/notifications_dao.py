@@ -382,16 +382,17 @@ def mark_read(db: Session, user_id: uuid.UUID, notification_id: uuid.UUID) -> bo
     return True
 
 
-def mark_all_read(db: Session, user_id: uuid.UUID) -> int:
-    result = db.execute(
-        update(Notification)
-        .where(
-            Notification.user_id == user_id,
-            Notification.read.is_(False),
-            Notification.type.notin_(_ACTIVITY_FEED_EXCLUDED_TYPES),
-        )
-        .values(read=True)
-    )
+def mark_all_read(db: Session, user_id: uuid.UUID, before: Optional[datetime] = None) -> int:
+    """Marks Activity read. With [before], only what was created by then: what the app had on
+    screen when it opened Activity, so a notification that lands meanwhile stays unread."""
+    conditions = [
+        Notification.user_id == user_id,
+        Notification.read.is_(False),
+        Notification.type.notin_(_ACTIVITY_FEED_EXCLUDED_TYPES),
+    ]
+    if before is not None:
+        conditions.append(Notification.created_at <= before)
+    result = db.execute(update(Notification).where(*conditions).values(read=True))
     db.commit()
     return result.rowcount
 

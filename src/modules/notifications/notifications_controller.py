@@ -1,6 +1,6 @@
 """Notifications controller."""
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from flask import request, g
 from sqlalchemy import select
@@ -47,11 +47,27 @@ def mark_read(notification_id: str):
         db.close()
 
 
+def _before_param():
+    """`{"before": <ISO time>}`: only what was created by then. Missing means everything;
+    a value that is not a time is a 400."""
+    body = request.get_json(silent=True) or {}
+    raw = body.get("before") if isinstance(body, dict) else None
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str):
+        raise AppError("before must be an ISO time.", 400)
+    try:
+        before = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        raise AppError("before must be an ISO time.", 400) from None
+    return before if before.tzinfo else before.replace(tzinfo=timezone.utc)
+
+
 def mark_all_read():
     db = SessionLocal()
     try:
         user_id = uuid.UUID(g.user["id"])
-        count = notifications_dao.mark_all_read(db, user_id)
+        count = notifications_dao.mark_all_read(db, user_id, before=_before_param())
         return {"markedRead": count}, 200
     finally:
         db.close()
