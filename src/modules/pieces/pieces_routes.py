@@ -183,3 +183,13 @@ def shipping_estimate(piece_id):
     from src.modules.shipping import shipping_controller
     data, status = shipping_controller.estimate(piece_id)
     return _ok("OK", data, status)
+
+
+@pieces_bp.get("/<piece_id>/checkout-estimate")
+@onboarding_required
+@async_handler
+def checkout_estimate(piece_id):
+    """B60: shipping and tax for the Apple Pay sheet, from the city, state and ZIP it gives."""
+    from src.modules.shipping import shipping_controller
+    data, status = shipping_controller.checkout_estimate(piece_id)
+    return _ok("OK", data, status)
