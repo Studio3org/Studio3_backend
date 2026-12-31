@@ -11,6 +11,7 @@ from src.modules.bids import auction_dao, bid_dao
 from src.modules.notifications import notifications_dao
 from src.modules.pieces.pieces_dao import get_piece
 from src.modules.user.user_dao import get_user_by_id
+from src.shared.config.auction_config import bid_increment_cents
 
 logger = get_logger(__name__)
 
@@ -100,7 +101,13 @@ def _notify(db, auction, piece, bidder, bid, previous_highest) -> None:
                 actor_id=bidder.id,
                 target_type="piece",
                 target_id=piece.id,
-                payload={"amountCents": bid.amount_cents},
+                # The title and the next bid that would lead, for the Activity line "Someone
+                # bid $1,200 on Tide. Bid $1,300 to take it back." (BACKEND_CHANGES B61).
+                payload={
+                    "amountCents": bid.amount_cents,
+                    "pieceTitle": piece.title,
+                    "minNextBidCents": bid.amount_cents + bid_increment_cents(bid.amount_cents),
+                },
                 title="You've been outbid",
                 # Deliberately does not name who: bidders never see each other's identities.
                 body=f'Someone bid higher on "{piece.title}". Raise your bid to get back in '

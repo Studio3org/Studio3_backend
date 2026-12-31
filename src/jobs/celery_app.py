@@ -74,6 +74,13 @@ celery_app.conf.update(
             "schedule": 60.0,
             "options": {"expires": 55},
         },
+        "auction-ending-soon": {
+            "task": "auctions.ending_soon",
+            # Every five minutes against a one-hour notice: the top bidder hears 55 to 60
+            # minutes before the close.
+            "schedule": 300.0,
+            "options": {"expires": 290},
+        },
         "refresh-expiring-holds": {
             "task": "auctions.refresh_holds",
             # Nightly: card authorisations last about a week, so a daily pass has ample

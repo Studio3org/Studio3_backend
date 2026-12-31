@@ -43,6 +43,14 @@ def expire_winner_windows() -> None:
     _run("winner-window", run)
 
 
+@celery_app.task(name="auctions.ending_soon")
+def send_ending_soon() -> None:
+    """An hour before an auction closes, tell its top bidder once (BACKEND_CHANGES B61)."""
+    from src.modules.bids.ending_soon import send_ending_soon as run
+
+    _run("auction-ending-soon", run)
+
+
 @celery_app.task(name="auctions.refresh_holds")
 def refresh_holds() -> None:
     """Re-authorise holds approaching their capture deadline.
